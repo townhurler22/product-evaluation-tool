@@ -226,7 +226,7 @@ function Board({ boardId, loaded, deepNodeId }: { boardId: string; loaded: Loade
             </nav>
             {meta.journeyOf && <JourneyCrumb parent={metas.find((m) => m.id === meta.journeyOf!.boardId)} journeyOf={meta.journeyOf} />}
             <BoardName canEdit={meta.rights.canEdit} />
-            <div className="jb-presence" aria-label="People on this board">
+            <div className="jb-presence" role="group" aria-label="People on this board">
               {presence.map((p) => <span key={p.userId} className="jb-avatar" style={{ background: p.colour }} title={p.name}>{p.name.slice(0, 1).toUpperCase()}</span>)}
             </div>
             <LiveMode />

@@ -233,7 +233,7 @@ function PostCard({ post, now, canVote, canEdit, call, onVote, onEdited }: {
   const titleId = `post-${post.id}`;
   const votes = `${post.voteCount} ${post.voteCount === 1 ? 'vote' : 'votes'}`;
   return (
-    <li className={`flex gap-3 rounded-lg border border-[var(--border)] p-3 ${post.statusKind === 'closed' ? 'bg-gray-50' : 'bg-[var(--bg)]'}`} aria-labelledby={titleId}>
+    <li className={`flex gap-3 rounded-lg border border-[var(--border)] p-3 ${post.statusKind === 'closed' ? 'bg-[var(--panel)]' : 'bg-[var(--bg)]'}`} aria-labelledby={titleId}>
       <div className="flex w-14 shrink-0 flex-col items-center">
         {canVote ? (
           <button type="button" onClick={onVote} aria-pressed={post.hasVoted}

@@ -64,17 +64,17 @@ export default function BulkBar({ ids, spec, columns, lookups, isAdmin, onClear,
       {progress && <span role="status" aria-live="polite">{progress}</span>}
 
       {dialog === 'status' && keysSel[0] && (
-        <PickDialog title={`Set status on ${fmtCount(ids.length)} ideas`} label="Status" withComment
+        <PickDialog title={`Set status on ${fmtCount(ids.length)} ${ids.length === 1 ? 'idea' : 'ideas'}`} label="Status" withComment
           options={STATUS_KEYS.filter((k) => sameWorkflow(k, keysSel[0])).map((k) => ({ value: k, label: statusLabel(k) }))}
           onClose={() => setDialog(null)} onPick={(v, comment) => run('Updating', 'Updated', '/api/fh/ideas/bulk/status', { status: v, comment: comment || null })} />
       )}
       {dialog === 'milestone' && lookups && (
-        <PickDialog title={`Milestone for ${fmtCount(ids.length)} ideas`} label="Milestone"
+        <PickDialog title={`Milestone for ${fmtCount(ids.length)} ${ids.length === 1 ? 'idea' : 'ideas'}`} label="Milestone"
           options={[{ value: '', label: 'Clear milestone' }, ...lookups.milestones.map((m) => ({ value: m.id, label: m.name }))]}
           onClose={() => setDialog(null)} onPick={(v) => run('Assigning', 'Assigned', '/api/fh/milestones/assign', { milestoneId: v || null })} />
       )}
       {dialog === 'themes' && lookups && (
-        <PickDialog title={`Themes on ${fmtCount(ids.length)} ideas`} label="Theme" withAction
+        <PickDialog title={`Themes on ${fmtCount(ids.length)} ${ids.length === 1 ? 'idea' : 'ideas'}`} label="Theme" withAction
           options={lookups.themes.map((t) => ({ value: t.id, label: t.name }))}
           onClose={() => setDialog(null)} onPick={(v, _c, action) => run(action === 'remove' ? 'Removing' : 'Adding', action === 'remove' ? 'Removed from' : 'Added to', '/api/fh/ideas/bulk/themes', { themeId: v, action })} />
       )}

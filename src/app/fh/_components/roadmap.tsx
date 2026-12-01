@@ -165,7 +165,7 @@ function GanttRow({ id, from, days, dayW, width, hidden, isAdmin, onOpen, onEdit
         {bar && (
           <div onPointerDown={begin('move')} onPointerMove={moveP} onPointerUp={end} onPointerCancel={() => setDrag(null)}
             title={`${row.title}: ${shortDate(start)} to ${shortDate(due)}`}
-            className={`absolute top-1.5 h-6 rounded bg-indigo-500 text-white ${isAdmin ? 'cursor-grab' : ''} ${bar.clippedStart ? 'rounded-l-none border-l-4 border-indigo-900' : ''} ${bar.clippedEnd ? 'rounded-r-none border-r-4 border-indigo-900' : ''}`}
+            className={`absolute top-1.5 h-6 rounded bg-indigo-700 text-white ${isAdmin ? 'cursor-grab' : ''} ${bar.clippedStart ? 'rounded-l-none border-l-4 border-indigo-900' : ''} ${bar.clippedEnd ? 'rounded-r-none border-r-4 border-indigo-900' : ''}`}
             style={{ left: bar.left, width: bar.width }}>
             <span className="block truncate px-1 text-xs leading-6">Finish {shortDate(due)}</span>
             {isAdmin && !bar.clippedStart && <span onPointerDown={begin('start')} onPointerMove={moveP} onPointerUp={end} className="absolute inset-y-0 left-0 w-2 cursor-ew-resize" />}

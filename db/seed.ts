@@ -239,3 +239,23 @@ export async function seedDemo(db: SqlRunner): Promise<void> {
     ON CONFLICT (email) DO UPDATE SET status = 'ACTIVE', role = 'PRODUCT';
   `);
 }
+
+/** Fixed id of the owner account in the local in-memory dev database (E2E signs in as it by sealing a session). */
+export const DEV_OWNER_ID = '0190c3a2-0000-7000-8000-0000000000e2';
+
+/**
+ * Local `pglite:memory` dev database only (src/server/db/dev-pglite.ts; refused in production): the owner account as
+ * a workspace admin with the post-delete grant, so admin-only screens and flows can be exercised and tested end to
+ * end without email. Never run against a real database.
+ */
+export async function seedDevOwner(db: SqlRunner, email: string): Promise<void> {
+  const clean = email.trim().toLowerCase();
+  if (!/^[^@\s']+@[^@\s']+$/.test(clean)) return;
+  await db.exec(`
+    INSERT INTO core_user (id, email, full_name, role, status)
+    VALUES ('${DEV_OWNER_ID}', '${clean}', 'Local owner', 'ADMIN', 'ACTIVE')
+    ON CONFLICT (email) DO UPDATE SET role = 'ADMIN', status = 'ACTIVE';
+    INSERT INTO fh_grant (user_id, can_delete_posts) SELECT id, true FROM core_user WHERE email = '${clean}'
+    ON CONFLICT (user_id) DO UPDATE SET can_delete_posts = true;
+  `);
+}

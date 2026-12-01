@@ -17,7 +17,11 @@
     "perf:p2": "tsx scripts/perf-p2.ts",
     "perf:p3": "tsx scripts/perf-p3.ts",
     "perf:p4": "tsx scripts/perf-p4.ts",
-    "perf:p5": "tsx scripts/perf-p5.ts"
+    "perf:p5": "tsx scripts/perf-p5.ts",
+    "restore:drill": "tsx scripts/restore-drill.ts",
+    "load:test": "tsx scripts/load-test.ts",
+    "perf:browser": "tsx scripts/perf-browser.ts",
+    "e2e": "playwright test"
   },
   "dependencies": {
     "@node-rs/argon2": "^2.2.2",
@@ -37,7 +41,9 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@electric-sql/pglite": "^0.5.17",
+    "@playwright/test": "^1.65.1",
     "@tailwindcss/postcss": "^4",
     "@types/node": "^20",
     "@types/pg": "^8.23.1",
