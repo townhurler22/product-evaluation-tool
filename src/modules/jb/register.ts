@@ -35,6 +35,7 @@ registerFileOwnerResolver('jb', 'board', async (ids) => {
 
 export const RETENTION_DAYS = 30; // OD-25
 const SNAPSHOTS_KEPT = 10;
+const WEEKLY_SNAPSHOT_WEEKS = 12;
 
 /**
  * JB-1606 nightly compaction: for each board with change rows older than 30 days, snapshot the live board,
@@ -59,11 +60,24 @@ export async function compactBoards(now = new Date(), limit = 200): Promise<numb
         await sql`DELETE FROM ${sql.table(t)} WHERE board_id = ${b.board_id} AND deleted_at < ${cutoff}`.execute(tx);
       }
       await sql`UPDATE jb_board SET compacted_seq = greatest(compacted_seq, ${b.max_seq}) WHERE id = ${b.board_id}`.execute(tx);
-      await sql`DELETE FROM jb_snapshot WHERE board_id = ${b.board_id} AND seq NOT IN (
-        SELECT seq FROM jb_snapshot WHERE board_id = ${b.board_id} ORDER BY seq DESC LIMIT ${SNAPSHOTS_KEPT})`.execute(tx);
+      await pruneSnapshots(tx, b.board_id, now);
     });
   }
   return boards.length;
+}
+
+/**
+ * NFR-29 board snapshots: keep the last 10, plus the newest snapshot of each week for 12 weeks. One statement.
+ * P6 fix: compaction used to keep only the last 10.
+ */
+export async function pruneSnapshots(db: Parameters<typeof readRows>[0], boardId: string, now = new Date()): Promise<number> {
+  const since = new Date(now.getTime() - WEEKLY_SNAPSHOT_WEEKS * 7 * 86_400_000);
+  const res = await sql`DELETE FROM jb_snapshot s WHERE s.board_id = ${boardId}
+    AND s.seq NOT IN (SELECT seq FROM jb_snapshot WHERE board_id = ${boardId} ORDER BY seq DESC LIMIT ${SNAPSHOTS_KEPT})
+    AND s.seq NOT IN (SELECT DISTINCT ON (date_trunc('week', created_at)) seq FROM jb_snapshot
+                      WHERE board_id = ${boardId} AND created_at >= ${since}
+                      ORDER BY date_trunc('week', created_at), seq DESC)`.execute(db);
+  return Number(res.numAffectedRows ?? 0);
 }
 
 registerJob('jb.compact', async () => { await compactBoards(); });

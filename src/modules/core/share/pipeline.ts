@@ -7,6 +7,7 @@ import { getDb } from '@/server/db';
 import { newContext, runWithContext } from '@/server/context';
 import { ApiError, toErrorBody } from '@/server/http/errors';
 import { STATEMENT_BUDGETS } from '@/server/http/budgets';
+import { recordRequest } from '../metrics';
 import { hit } from '../rate-limit';
 import { clientIp, hashIp, newId, randomToken, sha256 } from '../util';
 
@@ -122,7 +123,14 @@ export function shareRoute(opts: ShareRouteOptions, handler: ShareHandler) {
   if (!opts.capability) throw new Error(`share route ${opts.route} must declare one capability`);
   return async (req: NextRequest, { params }: { params: Promise<Record<string, string>> }): Promise<Response> => {
     const ctx = newContext(opts.route);
-    return runWithContext(ctx, async () => {
+    const res = await runWithContext(ctx, () => answer(ctx, req, params));
+    const budget = (STATEMENT_BUDGETS as Record<string, number>)[opts.route];
+    recordRequest(opts.route, performance.now() - ctx.startedAt, res.status, ctx.statements, budget); // ARC-40, ARC-42
+    return res;
+  };
+
+  async function answer(ctx: ReturnType<typeof newContext>, req: NextRequest, params: Promise<Record<string, string>>): Promise<Response> {
+    {
       let res: Response;
       try {
         const p = await params;
@@ -147,8 +155,8 @@ export function shareRoute(opts: ShareRouteOptions, handler: ShareHandler) {
       const budget = (STATEMENT_BUDGETS as Record<string, number>)[opts.route];
       if (budget !== undefined) res.headers.set('x-statement-budget', String(budget)); // NFR-21, as on staff routes
       return res;
-    });
-  };
+    }
+  }
 }
 
 async function resolve(req: NextRequest, opts: ShareRouteOptions, token: string): Promise<ShareContext> {

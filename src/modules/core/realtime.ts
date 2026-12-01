@@ -4,6 +4,7 @@
 // admits a topic only if it is in the token's `channels` claim. Publishing is server-side, after commit.
 import { createHmac } from 'node:crypto';
 import type { Principal } from './auth/principal';
+import { recordEvent } from './metrics';
 
 const TOKEN_TTL_S = 15 * 60;
 const MAX_PAYLOAD_BYTES = 8 * 1024; // ARC-24
@@ -70,9 +71,11 @@ export async function publish(channel: string, event: string, payload: Record<st
       body: JSON.stringify({ messages: [{ topic: channel, event, payload, private: true }] }),
     });
     if (!res.ok) throw new Error(`status ${res.status}`);
+    recordEvent('realtime.publish', true);
     return true;
   } catch (e) {
     console.error(JSON.stringify({ level: 'error', msg: 'realtime publish failed', channel, event, err: String(e) }));
+    recordEvent('realtime.publish', false); // ARC-42: failures above 5% alert
     return false;
   }
 }
@@ -95,9 +98,11 @@ export async function publishMany(channel: string, event: string, payloads: Reco
       body: JSON.stringify({ messages: ok.map((payload) => ({ topic: channel, event, payload, private: true })) }),
     });
     if (!res.ok) throw new Error(`status ${res.status}`);
+    recordEvent('realtime.publish', true);
     return true;
   } catch (e) {
     console.error(JSON.stringify({ level: 'error', msg: 'realtime publish failed', channel, event, err: String(e) }));
+    recordEvent('realtime.publish', false); // ARC-42: failures above 5% alert
     return false;
   }
 }

@@ -21,3 +21,5 @@ export {
 } from './people';
 export { registerErasureParticipant, runErasure, type ErasureOutcome } from './erasure';
 export { normaliseEmail } from './util';
+export { recordCheck } from './alerts';
+export { deleteShareLinksForTarget } from './share/links';

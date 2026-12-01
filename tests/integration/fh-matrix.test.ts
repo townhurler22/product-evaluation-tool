@@ -43,7 +43,7 @@ describe('authorisation matrix (NFR-16)', () => {
     'POST ideas/publish/preview': { ids: [ID] }, 'POST ideas/publish': { forumId: ID, items: [{ ideaId: ID, title: 'x' }] },
   };
   // OD-03 / SEC-02: the post-delete grant, never implied by a role. Feedback admins without it are refused too.
-  const GRANT_ONLY: Record<string, unknown> = { 'DELETE forums/[id]/posts/[postId]': undefined };
+  const GRANT_ONLY: Record<string, unknown> = { 'DELETE forums/[id]/posts/[postId]': undefined, 'DELETE forums/[id]': undefined };
   const MEMBER: Record<string, unknown> = {
     'GET lookups': undefined, 'GET ideas': undefined, 'POST ideas': { title: 'x' }, 'GET ideas/facets': undefined,
     'POST ideas/ids': { viewSpec: {} }, 'POST ideas/export': { viewSpec: {}, columns: ['title'] }, 'GET ideas/[id]': undefined,

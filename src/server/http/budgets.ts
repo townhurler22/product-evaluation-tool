@@ -32,6 +32,10 @@ export const STATEMENT_BUDGETS = {
   'POST /api/core/admin/intake/reviews': 3,
   'PUT /api/core/admin/intake/pause': 3,
   'PUT /api/core/admin/users/:id/fh-grant': 4,   // user check, upsert grant, audit
+  // P6 Health tab (ARC-40, ARC-42, ING-38): alerts and checks, jobs, intake, route metrics.
+  'GET /api/core/admin/health': 5,
+  // Runs every alert rule now: metrics flush 1, rules 6, alert sync 3, notify 1, audit 1, then the overview 4.
+  'POST /api/core/admin/health/check': 17,
   // Feedback Hub (P1). Each budget includes the preamble (1 on a principal-cache miss).
   'GET /api/fh/lookups': 3,                // one json_agg statement + settings (cached 60 s)
   'GET /api/fh/ideas': 4,                  // page with aggregates for the page ids + total (PERF-B05)
@@ -101,6 +105,8 @@ export const STATEMENT_BUDGETS = {
   'POST /api/fh/forums': 4,                    // insert (slug clash via ON CONFLICT), audit, read back
   'GET /api/fh/forums/:id': 2,
   'PATCH /api/fh/forums/:id': 6,               // lock, clear previous main, update, audit, read back
+  // P6: lock, ideas, files, delete ideas, vote events + forum (cascades), share links, roll-ups, audit, files ≤ 2, rows.
+  'DELETE /api/fh/forums/:id': 13,
   'GET /api/fh/forums/:id/posts': 2,           // page with voters, linked ideas and total in one statement
   'PATCH /api/fh/forums/:id/posts/:postId': 3,
   'DELETE /api/fh/forums/:id/posts/:postId': 12, // lock, ideas, files, delete ideas, delete post, roll-ups, audit, files ≤ 2, rows

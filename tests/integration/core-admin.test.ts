@@ -21,6 +21,8 @@ import { POST as keyRevoke } from '@/app/api/core/admin/intake/clients/[id]/keys
 import { GET as clientLogRoute } from '@/app/api/core/admin/intake/clients/[id]/log/route';
 import { POST as reviewsPost } from '@/app/api/core/admin/intake/reviews/route';
 import { PUT as pausePut } from '@/app/api/core/admin/intake/pause/route';
+import { GET as healthGet } from '@/app/api/core/admin/health/route';
+import { POST as healthCheck } from '@/app/api/core/admin/health/check/route';
 import { clearPrincipalCache } from '@/modules/core/auth/principal';
 
 process.env.INGEST_MASTER_KEY = 'test-master-key-0123456789abcdef0123';
@@ -69,6 +71,8 @@ const ADMIN_ROUTES: MatrixRoute[] = [
   { name: 'GET intake/clients/:id/log', h: clientLogRoute, method: 'GET', params: { id: ID } },
   { name: 'POST intake/reviews', h: reviewsPost, method: 'POST', body: { kind: 'gateway', notes: 'Reviewed the gateway.' } },
   { name: 'PUT intake/pause', h: pausePut, method: 'PUT', body: { module: 'fh', paused: false } },
+  { name: 'GET health', h: healthGet, method: 'GET' },
+  { name: 'POST health/check', h: healthCheck, method: 'POST' },
 ];
 
 describe('authorisation matrix (NFR-16)', () => {

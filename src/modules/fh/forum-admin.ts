@@ -4,7 +4,7 @@
 import { sql } from 'kysely';
 import { getDb } from '@/server/db';
 import { ApiError } from '@/server/http/errors';
-import { audit, deleteFiles, newId, type Principal } from '@/modules/core/service';
+import { audit, deleteFiles, deleteShareLinksForTarget, newId, type Principal } from '@/modules/core/service';
 import { STATUS_KEYS, type StatusKey } from './domain';
 import { ADMIN_POSTS_PAGE, slugify, VOTERS_SHOWN, type VoteResult } from './forum-domain';
 import { refreshPostIdeas } from './forum-public';
@@ -221,6 +221,54 @@ export async function deletePost(p: Principal, forumId: string, postId: string) 
   publishRemoved(deleted.map((id) => ({ id })));
   if (kept.length) publishIdeas(await rowsByIds(getDb(), kept));
   return { post: { id: postId }, deletedIdeaIds: deleted, keptIdeaIds: kept, filesRemoved };
+}
+
+/**
+ * P6: permanently deletes an ARCHIVED forum and everything in it: posts, votes, vote events, post links, share links
+ * (and their uses), post screenshots, and each formerly linked idea that is untouched by the FH-1108 rule (judged
+ * against posts outside this forum). Other linked ideas stay and have their roll-ups recomputed. Needs the
+ * post-delete grant, since it deletes posts (OD-03, SEC-02). One audit row with ids and counts.
+ * ≤ 9 statements in the transaction, then file removal and the changed rows.
+ */
+export async function deleteForum(p: Principal, forumId: string) {
+  if (!p.canDeletePosts) throw new ApiError('forbidden', 'Deleting a forum needs the post-delete permission.');
+  let deleted: string[] = [], kept: string[] = [], fileIds: string[] = [], linkIds: string[] = [], posts = 0;
+  await inTx(async (tx) => {
+    const { rows: [forum] } = await sql<{ is_archived: boolean; posts: number }>`
+      SELECT is_archived, (SELECT count(*)::int FROM fh_post WHERE forum_id = ${forumId}::uuid) AS posts
+      FROM fh_forum WHERE id = ${forumId}::uuid FOR UPDATE`.execute(tx);
+    if (!forum) throw new ApiError('not_found', 'Not found.');
+    if (!forum.is_archived) throw new ApiError('conflict', 'Archive the forum before deleting it.');
+    posts = Number(forum.posts);
+    const { rows: ideas } = await sql<{ id: string; untouched: boolean }>`
+      SELECT DISTINCT i.id::text,
+        ((i.status = 'OPEN' OR i.bug_status = 'OPEN') AND i.owner_id IS NULL AND i.start_date IS NULL AND i.due_date IS NULL
+         AND NOT EXISTS (SELECT 1 FROM fh_idea_post o JOIN fh_post op ON op.id = o.post_id
+                         WHERE o.idea_id = i.id AND op.forum_id <> ${forumId}::uuid)
+         AND NOT EXISTS (SELECT 1 FROM fh_insight s WHERE s.idea_id = i.id AND s.source = 'MANUAL')
+         AND NOT EXISTS (SELECT 1 FROM fh_comment c WHERE c.idea_id = i.id)) AS untouched
+      FROM fh_post po JOIN fh_idea_post ip ON ip.post_id = po.id JOIN fh_idea i ON i.id = ip.idea_id AND i.merged_into_id IS NULL
+      WHERE po.forum_id = ${forumId}::uuid`.execute(tx);
+    deleted = ideas.filter((i) => i.untouched).map((i) => i.id);
+    kept = ideas.filter((i) => !i.untouched).map((i) => i.id);
+    const files = await sql<{ id: string }>`
+      SELECT f.id::text FROM core_file f WHERE f.module = 'fh' AND (
+        (f.owner_kind = 'post' AND f.owner_id IN (SELECT id::text FROM fh_post WHERE forum_id = ${forumId}::uuid))
+        OR (f.owner_kind = 'insight' AND f.owner_id IN (SELECT id::text FROM fh_insight WHERE idea_id = ANY(${deleted}::uuid[]))))`.execute(tx);
+    fileIds = files.rows.map((r) => r.id);
+    if (deleted.length) await sql`DELETE FROM fh_idea WHERE id = ANY(${deleted}::uuid[])`.execute(tx);
+    // Posts, votes and post links cascade with the forum; vote events have no foreign key and go explicitly.
+    await sql`WITH e AS (DELETE FROM fh_vote_event WHERE post_id IN (SELECT id FROM fh_post WHERE forum_id = ${forumId}::uuid))
+      DELETE FROM fh_forum WHERE id = ${forumId}::uuid`.execute(tx);
+    linkIds = await deleteShareLinksForTarget(tx, 'fh', 'forum', forumId);
+    if (kept.length) await sql`SELECT fh_rollup_refresh(${kept}::uuid[])`.execute(tx);
+    await audit({ actorKind: 'user', actorId: p.userId, action: 'fh.forum.delete', targetKind: 'forum', targetId: forumId,
+      details: { posts, deletedIdeaIds: deleted, keptIdeaIds: kept, shareLinkIds: linkIds, files: fileIds.length } }, tx);
+  });
+  const filesRemoved = fileIds.length ? await deleteFiles(fileIds) : 0; // never fails the delete (ARC-29)
+  publishRemoved(deleted.map((id) => ({ id })));
+  if (kept.length) publishIdeas(await rowsByIds(getDb(), kept));
+  return { forum: { id: forumId }, posts, deletedIdeaIds: deleted, keptIdeaIds: kept, shareLinksRemoved: linkIds.length, filesRemoved };
 }
 
 /**

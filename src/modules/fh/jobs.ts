@@ -1,7 +1,7 @@
 // Feedback Hub background jobs (§3.9): duplicate matching (FH-406, D-05) and nightly reconciliation (§4.11, INV-18).
 import { sql } from 'kysely';
 import { getDb } from '@/server/db';
-import { registerJob } from '@/modules/core/service';
+import { recordCheck, registerJob } from '@/modules/core/service';
 import type { Db } from './store';
 import { refreshReporting } from './reporting';
 import './register';
@@ -94,7 +94,11 @@ export async function reconcile(db: Db = getDb(), repair = true): Promise<Reconc
 registerJob('fh.match.compute', async (payload) => {
   if (typeof payload.ideaId === 'string') await computeMatches(getDb(), payload.ideaId);
 });
-registerJob('fh.reconcile', async () => { await reconcile(); });
+// ARC-42: the result is kept so the alert job can raise "roll-up drift found by reconciliation".
+registerJob('fh.reconcile', async () => {
+  const report = await reconcile();
+  await recordCheck('fh.reconcile', !report.rollupDrift && !report.demandDrift && !report.closureDrift, { ...report });
+});
 // FH-505: roll-ups for more than 500 affected ideas (a company's ARR or domain, a person's company).
 registerJob('fh.rollup.refresh', async (payload) => {
   const ids = Array.isArray(payload.ideaIds) ? payload.ideaIds.filter((x): x is string => typeof x === 'string') : [];

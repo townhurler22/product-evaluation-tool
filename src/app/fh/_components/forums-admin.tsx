@@ -47,7 +47,7 @@ export default function ForumsAdmin() {
         {forums.error && <p role="alert" className="text-sm text-[var(--danger)]">{(forums.error as Error).message}</p>}
         {forums.data?.length === 0 && <p className="text-sm text-[var(--muted)]">No forums yet.</p>}
         <ul className="space-y-3">
-          {forums.data?.map((f) => <ForumCard key={f.id} forum={f} open={selected === f.id} onOpen={() => setSelected(selected === f.id ? null : f.id)} onMessage={setMessage} />)}
+          {forums.data?.map((f) => <ForumCard key={f.id} forum={f} open={selected === f.id} canDelete={canDelete} onOpen={() => setSelected(selected === f.id ? null : f.id)} onMessage={setMessage} />)}
         </ul>
       </Section>
       {current && <PostsAdmin forum={current} canDelete={canDelete} onMessage={setMessage} />}
@@ -82,9 +82,10 @@ function CreateForum({ onCreated }: { onCreated: (f: ForumAdminRow) => void }) {
   );
 }
 
-function ForumCard({ forum, open, onOpen, onMessage }: { forum: ForumAdminRow; open: boolean; onOpen: () => void; onMessage: (m: string) => void }) {
+function ForumCard({ forum, open, canDelete, onOpen, onMessage }: { forum: ForumAdminRow; open: boolean; canDelete: boolean; onOpen: () => void; onMessage: (m: string) => void }) {
   const qc = useQueryClient();
   const [editing, setEditing] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [showLinks, setShowLinks] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const patch = async (body: Record<string, unknown>, done: string) => {
@@ -121,7 +122,27 @@ function ForumCard({ forum, open, onOpen, onMessage }: { forum: ForumAdminRow; o
             <button className={btn} onClick={() => patch({ archived: !forum.isArchived }, forum.isArchived ? `${forum.name} is back.` : `${forum.name} is archived. Its links stop working until you un-archive it.`)}>
               {forum.isArchived ? 'Un-archive' : 'Archive'}
             </button>
+            {forum.isArchived && canDelete && !confirmDelete && (
+              <button className={`${btn} text-[var(--danger)]`} onClick={() => setConfirmDelete(true)}>Delete forum…</button>
+            )}
           </div>
+          {confirmDelete && (
+            // Same two-step inline confirm as a post delete (FH-1108).
+            <div role="group" aria-label="Confirm forum delete" className="mt-2 rounded-md border border-[var(--danger)] p-2 text-sm">
+              <p>Delete {forum.name} permanently? Its {forum.postCount} {forum.postCount === 1 ? 'post' : 'posts'}, their votes and screenshots, and its share links go too. Linked ideas nobody has worked on are deleted; the rest are kept. This cannot be undone.</p>
+              <div className="mt-2 flex gap-2">
+                <button className={`${btn} border-[var(--danger)] text-[var(--danger)]`} onClick={async () => {
+                  try {
+                    const r = await api<{ deletedIdeaIds: string[]; keptIdeaIds: string[] }>(`/api/fh/forums/${forum.id}`, { method: 'DELETE' });
+                    setConfirmDelete(false);
+                    onMessage(`${forum.name} deleted. Ideas deleted: ${r.deletedIdeaIds.length}; kept: ${r.keptIdeaIds.length}.`);
+                    await qc.invalidateQueries({ queryKey: fkeys.forums });
+                  } catch (x) { setErr((x as Error).message); }
+                }}>Yes, delete the forum</button>
+                <button className={btn} autoFocus onClick={() => setConfirmDelete(false)}>Cancel</button>
+              </div>
+            </div>
+          )}
         </>
       )}
       {err && <p role="alert" className="mt-2 text-sm text-[var(--danger)]">{err}</p>}

@@ -17,7 +17,7 @@ async function api<T = Json>(path: string, init?: { method?: string; body?: unkn
   return body as T;
 }
 
-const TABS = ['Users', 'Intake', 'Settings', 'Audit log', 'Jobs'] as const;
+const TABS = ['Users', 'Intake', 'Settings', 'Audit log', 'Jobs', 'Health'] as const;
 type Tab = (typeof TABS)[number];
 
 const btn = 'rounded-md border border-[var(--border)] px-3 py-1.5 text-sm font-medium hover:border-[var(--accent)] disabled:opacity-50';
@@ -51,6 +51,7 @@ export default function AdminConsole() {
         {tab === 'Settings' && <Settings onStatus={setStatus} />}
         {tab === 'Audit log' && <Audit />}
         {tab === 'Jobs' && <Jobs onStatus={setStatus} />}
+        {tab === 'Health' && <Health onStatus={setStatus} />}
       </div>
     </div>
   );
@@ -295,5 +296,113 @@ function Jobs({ onStatus }: { onStatus: (s: string) => void }) {
         </li>
       ))}
     </ul>
+  );
+}
+
+type Health = {
+  alerts: { id: string; key: string; severity: string; message: string; openedAt: string; lastSeenAt: string; resolvedAt: string | null; notifiedAt: string | null }[];
+  jobs: { queued: number; running: number; dead: number; doneLastDay: number; oldestQueuedSeconds: number | null };
+  intake: { outcomes: { outcome: string; d1: number; d7: number }[]; unkeyedToday: number };
+  routes: { route: string; requests: number; errorRate: number; p50: number | null; p95: number | null; avgMs: number; overBudget: number; budgetMs: number }[];
+  checks: { name: string; ok: boolean; checkedAt: string }[];
+  windowMinutes: number;
+};
+
+const ms = (v: number | null) => (v === null ? 'n/a' : v > 30000 ? '> 30 s' : `≤ ${v} ms`);
+
+/** ARC-40 dashboard and ARC-42 alerts, from data the app keeps itself (DECISIONS P6). */
+function Health({ onStatus }: { onStatus: (s: string) => void }) {
+  const [h, setH] = useState<Health | null>(null);
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(() => api<Health>('/api/core/admin/health').then(setH).catch((e) => onStatus((e as Error).message)), [onStatus]);
+  useEffect(() => { load(); }, [load]);
+  if (!h) return <p>Loading…</p>;
+  const open = h.alerts.filter((a) => !a.resolvedAt);
+  const resolved = h.alerts.filter((a) => a.resolvedAt);
+  return (
+    <div className="space-y-6">
+      <section aria-labelledby="h-alerts">
+        <div className="flex flex-wrap items-center gap-3">
+          <h2 id="h-alerts" className="text-lg font-semibold">Alerts</h2>
+          <button className={btn} disabled={busy} onClick={async () => {
+            setBusy(true);
+            try {
+              const r = await api<{ run: { firing: number; opened: string[] }; health: Health }>('/api/core/admin/health/check', { method: 'POST' });
+              setH(r.health);
+              onStatus(`Checked: ${r.run.firing} firing, ${r.run.opened.length} new.`);
+            } catch (e) { onStatus((e as Error).message); } finally { setBusy(false); }
+          }}>Run checks now</button>
+        </div>
+        {open.length === 0 ? <p className="mt-2 text-sm">No open alerts.</p> : (
+          <ul className="mt-2 space-y-2">
+            {open.map((a) => (
+              <li key={a.id} className={`rounded border p-3 text-sm ${a.severity === 'critical' ? 'border-[var(--danger)]' : 'border-amber-600'}`}>
+                <strong className="uppercase">{a.severity}</strong> {a.message}
+                <span className="block text-[var(--muted)]">
+                  Open since {new Date(a.openedAt).toLocaleString()}; last seen {new Date(a.lastSeenAt).toLocaleString()}; {a.notifiedAt ? 'owner notified' : 'not yet notified'}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+        {resolved.length > 0 && (
+          <details className="mt-3 text-sm">
+            <summary className="min-h-6 cursor-pointer">Resolved in the last 7 days ({resolved.length})</summary>
+            <ul className="mt-1 list-disc pl-5">
+              {resolved.map((a) => <li key={a.id}>{a.message} <span className="text-[var(--muted)]">(resolved {new Date(a.resolvedAt!).toLocaleString()})</span></li>)}
+            </ul>
+          </details>
+        )}
+      </section>
+
+      <div className="grid gap-4 sm:grid-cols-2">
+        <section aria-labelledby="h-jobs" className="rounded-lg border border-[var(--border)] p-4">
+          <h2 id="h-jobs" className="font-semibold">Job queue</h2>
+          <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+            <dt>Queued</dt><dd>{h.jobs.queued}</dd>
+            <dt>Running</dt><dd>{h.jobs.running}</dd>
+            <dt>Failed for good</dt><dd>{h.jobs.dead}</dd>
+            <dt>Done in 24 h</dt><dd>{h.jobs.doneLastDay}</dd>
+            <dt>Oldest due job waiting</dt><dd>{h.jobs.oldestQueuedSeconds === null ? 'none' : `${h.jobs.oldestQueuedSeconds} s`}</dd>
+          </dl>
+        </section>
+        <section aria-labelledby="h-intake" className="rounded-lg border border-[var(--border)] p-4">
+          <h2 id="h-intake" className="font-semibold">Intake outcomes</h2>
+          <p className="mt-2 text-sm">
+            {h.intake.outcomes.length ? h.intake.outcomes.map((o) => `${o.outcome} ${o.d1} (24 h) / ${o.d7} (7 days)`).join('; ') : 'No intake requests in 7 days.'}
+          </p>
+          <p className="mt-1 text-sm">Unidentified requests today: {h.intake.unkeyedToday}</p>
+          <p className="mt-1 text-sm">Checks: {h.checks.length ? h.checks.map((c) => `${c.name} ${c.ok ? 'clean' : 'found drift'} (${new Date(c.checkedAt).toLocaleDateString()})`).join('; ') : 'none recorded yet'}</p>
+        </section>
+      </div>
+
+      <section aria-labelledby="h-routes">
+        <h2 id="h-routes" className="font-semibold">Routes, last {h.windowMinutes} minutes</h2>
+        {h.routes.length === 0 ? <p className="mt-2 text-sm">No requests recorded yet. Instances add their counts every 10 seconds.</p> : (
+          <div className="mt-2 overflow-x-auto">
+            <table className="w-full border-collapse">
+              <thead><tr>
+                <th className={cell} scope="col">Route</th><th className={cell} scope="col">Requests</th><th className={cell} scope="col">p50</th>
+                <th className={cell} scope="col">p95</th><th className={cell} scope="col">Budget</th><th className={cell} scope="col">Errors</th>
+                <th className={cell} scope="col">Over statement budget</th>
+              </tr></thead>
+              <tbody>
+                {h.routes.map((r) => (
+                  <tr key={r.route}>
+                    <td className={cell}><code className="text-xs">{r.route}</code></td>
+                    <td className={cell}>{r.requests}</td>
+                    <td className={cell}>{r.budgetMs ? ms(r.p50) : ''}</td>
+                    <td className={cell}>{r.budgetMs ? <>{ms(r.p95)}{r.p95 !== null && r.p95 > r.budgetMs && <strong> (over)</strong>}</> : ''}</td>
+                    <td className={cell}>{r.budgetMs ? `${r.budgetMs} ms` : 'event'}</td>
+                    <td className={cell}>{(100 * r.errorRate).toFixed(1)}%</td>
+                    <td className={cell}>{r.overBudget}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </div>
   );
 }

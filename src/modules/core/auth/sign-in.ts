@@ -3,6 +3,7 @@ import { sql } from 'kysely';
 import { getDb } from '@/server/db';
 import { ApiError } from '@/server/http/errors';
 import { audit } from '../audit';
+import { mailConfigured, sendEmail } from '../mail';
 import { hit } from '../rate-limit';
 import { getSettings } from '../settings';
 import { newId, normaliseEmail, randomToken, sha256 } from '../util';
@@ -41,23 +42,18 @@ export async function requestMagicLink({ email: raw, ipHash, origin }: MagicLink
 }
 
 async function sendMagicLinkEmail(to: string, link: string) {
-  const key = process.env.RESEND_API_KEY;
-  if (!key) {
+  if (!mailConfigured()) {
     // Local development only: the link is a credential, so never log it in production.
     if (process.env.NODE_ENV !== 'production') console.info(`[dev] magic link for ${to}: ${link}`);
     return;
   }
-  const res = await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      from: process.env.MAIL_FROM ?? 'Product Evaluation Tool <onboarding@resend.dev>',
-      to: [to],
-      subject: 'Your sign-in link',
-      text: `Sign in to the Product Evaluation Tool:\n\n${link}\n\nThe link works once and expires in 15 minutes.`,
-    }),
-  });
-  if (!res.ok) throw new ApiError('unavailable', 'We could not send the email. Try again shortly.');
+  const ok = await sendEmail(to, 'Your sign-in link',
+    `Sign in to the Product Evaluation Tool:
+
+${link}
+
+The link works once and expires in 15 minutes.`);
+  if (!ok) throw new ApiError('unavailable', 'We could not send the email. Try again shortly.');
 }
 
 async function startSession(userId: string, epoch: number): Promise<string> {

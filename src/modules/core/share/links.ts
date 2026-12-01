@@ -1,6 +1,7 @@
 // Share link management (§11.2 core/share-links). The owning module decides who may manage a target.
 import { hash as argonHash } from '@node-rs/argon2';
-import { getDb } from '@/server/db';
+import { sql, type Kysely, type Transaction } from 'kysely';
+import { getDb, type DB } from '@/server/db';
 import { ApiError } from '@/server/http/errors';
 import type { Principal } from '../auth/principal';
 import { audit } from '../audit';
@@ -104,4 +105,17 @@ export async function setShareLinkPassword(principal: Principal, id: string, pas
   await audit({ actorKind: 'user', actorId: principal.userId, action: 'core.share_link.password', targetKind: 'share_link', targetId: id,
     details: { cleared: !password } });
   return publicShape(updated);
+}
+
+/**
+ * Removes every link to a target that is being deleted for good (forum delete), with their uses (cascade).
+ * Runs in the caller's transaction. Returns the removed link ids for the caller's audit row. One statement.
+ */
+export async function deleteShareLinksForTarget(
+  db: Kysely<DB> | Transaction<DB>, module: ShareModule, targetKind: 'forum' | 'board', targetId: string,
+): Promise<string[]> {
+  const { rows } = await sql<{ id: string }>`
+    DELETE FROM core_share_link WHERE module = ${module} AND target_kind = ${targetKind} AND target_id = ${targetId}::uuid
+    RETURNING id::text`.execute(db);
+  return rows.map((r) => r.id);
 }

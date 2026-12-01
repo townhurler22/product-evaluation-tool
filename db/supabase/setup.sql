@@ -57,5 +57,10 @@ SELECT cron.schedule('pet-fh-reconcile', '45 2 * * *',
 SELECT cron.schedule('pet-fh-reporting', '*/5 * * * *',
   $cron$INSERT INTO core_job (id, kind, dedupe_key) VALUES (gen_random_uuid(), 'fh.reporting.refresh', 'fh.reporting.refresh')
         ON CONFLICT (dedupe_key) WHERE state = 'queued' DO NOTHING$cron$);
+-- P6: alert rules every 5 minutes (ARC-42), debounced to one queued job. Opens and resolves rows in core_alert and
+-- emails OWNER_EMAIL about new ones when RESEND_API_KEY is set.
+SELECT cron.schedule('pet-alerts', '*/5 * * * *',
+  $cron$INSERT INTO core_job (id, kind, dedupe_key) VALUES (gen_random_uuid(), 'core.alerts', 'core.alerts')
+        ON CONFLICT (dedupe_key) WHERE state = 'queued' DO NOTHING$cron$);
 -- Materialised views are outside row level security; keep fh_reporting_mv away from the Data API roles.
 REVOKE ALL ON fh_reporting_mv FROM anon, authenticated;

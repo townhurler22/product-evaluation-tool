@@ -3,6 +3,7 @@
 import { sql } from 'kysely';
 import { getDb } from '@/server/db';
 import { ApiError } from '@/server/http/errors';
+import { recordEvent } from '../metrics';
 import { clientIp, hashIp, newId } from '../util';
 import { maxBodyCap, moduleRoutes, type IntakeClient, type IntakeHandlerResult } from './registry';
 import {
@@ -72,6 +73,7 @@ async function clientRateLimit(clientId: string, limit: number): Promise<number 
     return r.rows[0].count > limit ? retry : null;
   } catch (e) {
     console.error(JSON.stringify({ level: 'error', msg: 'intake shared rate limit unavailable; per-instance fallback', err: String(e) }));
+    recordEvent('ratelimit.shared', false); // ING-33: raises an alert
     const f = fallbackClientHits.get(clientId);
     if (!f || f.minute !== minute) { fallbackClientHits.set(clientId, { minute, count: 1 }); return null; }
     f.count += 1;
@@ -119,6 +121,7 @@ async function writeLog(f: LogFields) {
       WHERE id = ${f.client.key_id} AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')`.execute(getDb());
   } catch (e) {
     console.error(JSON.stringify({ level: 'error', msg: 'ing_log write failed', err: String(e) })); // alert (ING-36)
+    recordEvent('intake.log', false);
   }
 }
 

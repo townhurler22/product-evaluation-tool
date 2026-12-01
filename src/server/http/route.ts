@@ -7,6 +7,7 @@ import { STATEMENT_BUDGETS, type BudgetKey } from './budgets';
 import { ApiError, toErrorBody, unauthenticated } from './errors';
 import { loadPrincipal, type Principal } from '@/modules/core/auth/principal';
 import { readSession } from '@/modules/core/auth/session';
+import { recordRequest } from '@/modules/core/metrics';
 
 type Auth = 'none' | 'optional' | 'required';
 
@@ -100,6 +101,7 @@ export function route<S extends z.ZodType | undefined = undefined>(opts: RouteOp
       if (ctx.statements > budget) {
         console.warn(JSON.stringify({ level: 'warn', msg: 'statement budget exceeded', route: ctx.route, count: ctx.statements, budget }));
       }
+      recordRequest(ctx.route, performance.now() - ctx.startedAt, res.status, ctx.statements, budget); // ARC-40, ARC-42
       return res;
     });
   };

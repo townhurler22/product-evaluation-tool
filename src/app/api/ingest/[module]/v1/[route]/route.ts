@@ -1,6 +1,7 @@
 // Intake route table entry point (ING-04). Its own pipeline: no session, no CSRF rule (ING-09 refuses browsers).
 import { NextResponse, type NextRequest } from 'next/server';
 import { runIntake } from '@/modules/core/intake/gateway';
+import { recordRequest } from '@/modules/core/metrics';
 import { newContext, runWithContext } from '@/server/context';
 import '@/server/intake-registry';
 import { STATEMENT_BUDGETS } from '@/server/http/budgets';
@@ -22,6 +23,8 @@ export async function POST(req: NextRequest, { params }: Params): Promise<Respon
       if (ctx.statements > budget) console.warn(JSON.stringify({ level: 'warn', msg: 'statement budget exceeded', route: ctx.route, count: ctx.statements, budget }));
     }
     res.headers.set('Cache-Control', 'no-store');
+    recordRequest(`POST /api/ingest/${module === 'fh' ? 'fh' : ':module'}/v1/${/^[a-z-]{1,40}$/.test(route) ? route : ':route'}`,
+      performance.now() - ctx.startedAt, res.status, ctx.statements, budget);
     return res;
   });
 }

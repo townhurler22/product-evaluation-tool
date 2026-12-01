@@ -4,8 +4,10 @@
 //
 // Signs in with the demo account, creates a forum named "[perf-p3] <stamp>" with a share link, submits a few posts
 // through the link as an anonymous visitor named "[perf-p3] visitor", measures, then cleans up: erases that visitor,
-// deletes the ideas the posts created, deletes the posts when the account holds the post-delete grant, revokes the
-// link and archives the forum (there is no forum delete). It never loads the synthetic fixture. Statement counts at
+// deletes the ideas the posts created, revokes the link, archives the forum and, when the account holds the
+// post-delete grant, deletes the archived forum with everything in it (P6). Without the grant the archived forum and
+// its posts stay; set PERF_NO_DEBRIS=1 (the nightly run does) to skip PT-19 instead of leaving them.
+// It never loads the synthetic fixture. Statement counts at
 // fixture scale (300 posts, 20,000 votes, and 10x) are proven on PGlite by tests/integration/fh-forum-share.test.ts.
 export {};
 
@@ -47,6 +49,10 @@ async function main() {
     return;
   }
   canDeletePosts = !!me.body.canDeletePosts;
+  if (!canDeletePosts && process.env.PERF_NO_DEBRIS === '1') {
+    record('PT-19 public forum page', null, 'skipped: the demo account has no post-delete grant, so the timing forum could not be deleted afterwards (PERF_NO_DEBRIS=1)');
+    return;
+  }
 
   const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
   const forum = await api<{ forum?: { id: string } }>('/api/fh/forums', { method: 'POST', body: { name: `${PREFIX} ${stamp}`, prompt: 'Timing run. Safe to ignore.' } });
@@ -132,12 +138,12 @@ async function cleanup() {
     const ideaIds = found.body.ids ?? [];
     if (ideaIds.length) await api('/api/fh/ideas/delete', { method: 'POST', body: { ids: ideaIds.slice(0, 200) } });
     if (forumId) {
-      if (canDeletePosts) {
-        for (const p of postIds) await api(`/api/fh/forums/${forumId}/posts/${p}`, { method: 'DELETE' });
-      } else if (postIds.length) left.push(`${postIds.length} posts (the demo account has no post-delete grant)`);
       if (linkId) await api(`/api/core/share-links/${linkId}/revoke`, { method: 'POST' });
       await api(`/api/fh/forums/${forumId}`, { method: 'PATCH', body: { archived: true } });
-      left.push('the archived forum itself (there is no forum delete)');
+      if (canDeletePosts) {
+        const d = await api(`/api/fh/forums/${forumId}`, { method: 'DELETE' });
+        if (d.status !== 200) left.push(`the archived forum (delete answered ${d.status})`);
+      } else left.push(`the archived forum and its ${postIds.length} posts (the demo account has no post-delete grant)`);
     }
     console.log(`cleaned up: ${ids.length} visitor erased, ${ideaIds.length} ideas deleted${left.length ? `; left in place: ${left.join(', ')}` : ''}`);
   } catch (e) {
