@@ -103,9 +103,10 @@ export async function runRestoreDrill(opts: DrillOptions): Promise<DrillReport> 
   const ready = await call(readyz, '/api/readyz');
   check('GET /api/readyz', ready.status === 200, `${ready.status} schema ${ready.body?.schema ?? ready.body?.details?.current ?? '?'}`);
   const admin = (await target.query<{ id: string; session_epoch: number }>(
-    `SELECT id::text, session_epoch FROM core_user WHERE role = 'ADMIN' AND status = 'ACTIVE' ORDER BY created_at LIMIT 1`)).rows[0];
+    `SELECT id::text, session_epoch FROM core_user WHERE status = 'ACTIVE' ORDER BY (role = 'ADMIN') DESC, created_at LIMIT 1`)).rows[0];
+  // A workspace with no admin yet (the owner has not signed in) is still a valid copy: smoke-test as any active user.
   if (!admin) {
-    check('staff routes as a workspace admin', false, 'no active ADMIN user in the copy');
+    check('staff routes as an active user', false, 'no active user in the copy');
   } else {
     const now = Date.now();
     const cookie = `pet_session=${await sealSession({ userId: admin.id, sessionId: crypto.randomUUID(), sessionEpoch: admin.session_epoch, issuedAt: now, seenAt: now })}`;
