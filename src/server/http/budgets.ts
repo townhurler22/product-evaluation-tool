@@ -64,7 +64,7 @@ export const STATEMENT_BUDGETS = {
   'POST /api/fh/ideas/bulk/accept': 5,
   'POST /api/fh/ideas/bulk/status': 6,
   'POST /api/fh/ideas/bulk/themes': 7,
-  'POST /api/fh/ideas/export': 3,          // rows + audit (PERF-B21)
+  'POST /api/fh/ideas/export': 4,          // rate window (SEC-27), rows + audit (PERF-B21)
   'GET /api/fh/roadmap': 2,
   'GET /api/fh/board': 3,                  // every column's first page + totals
   'GET /api/fh/features': 3,

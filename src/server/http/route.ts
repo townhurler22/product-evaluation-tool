@@ -8,6 +8,7 @@ import { ApiError, toErrorBody, unauthenticated } from './errors';
 import { loadPrincipal, type Principal } from '@/modules/core/auth/principal';
 import { readSession } from '@/modules/core/auth/session';
 import { recordRequest } from '@/modules/core/metrics';
+import { localLimit } from '@/modules/core/rate-limit';
 
 type Auth = 'none' | 'optional' | 'required';
 
@@ -21,6 +22,9 @@ interface RouteOptions<S extends z.ZodType | undefined> {
 }
 
 /** SEC-04: Origin must equal ours; without Origin, Sec-Fetch-Site must say same-origin. */
+/** SEC-27 staff API limit per user per minute (per instance). */
+export const STAFF_PER_MINUTE = 1200;
+
 export function isSameOrigin(req: NextRequest): boolean {
   const origin = req.headers.get('origin');
   const expected = process.env.APP_ORIGIN || new URL(req.url).origin;
@@ -62,6 +66,8 @@ export function route<S extends z.ZodType | undefined = undefined>(opts: RouteOp
           principal = session ? await loadPrincipal(session) : null;
           ctx.authMs = performance.now() - t0 - ctx.dbMs;
           if (opts.auth === 'required' && !principal) throw unauthenticated();
+          // SEC-27: staff API, 1,200 requests per minute per user, per instance (in memory, no statement).
+          if (principal) localLimit(`staff:${principal.userId}`, STAFF_PER_MINUTE, 60);
         }
 
         // Step 4: validate (400 names the field).

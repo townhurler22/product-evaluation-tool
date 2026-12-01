@@ -40,7 +40,7 @@ async function fixture(scale: number) {
   return { ...ctx, ...cookies };
 }
 
-describe('fixture and reconciliation (§4.11, INV-18)', () => {
+describe('fixture and reconciliation (§4.11, INV-18)', { timeout: 120_000 }, () => { // builds a fixture per test; slow machines need more than 30 s
   it('builds the fixture shape and reconciliation finds zero drift', async () => {
     const { pg } = await fixture(0.01);
     const { rows } = await pg.query<Record<string, number>>(`SELECT

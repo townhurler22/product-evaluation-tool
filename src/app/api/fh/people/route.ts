@@ -9,7 +9,7 @@ export const GET = route({ route: 'GET /api/fh/people', auth: 'required' }, asyn
   requireMember(principal);
   const sp = req.nextUrl.searchParams;
   const full = sp.get('full') === '1';
-  return listPeople(sp.get('q'), offsetParam(sp.get('offset')), full, full && principal.isFeedbackAdmin);
+  return listPeople(sp.get('q'), offsetParam(sp.get('offset')), full, full && principal.isFeedbackAdmin && !principal.isDemo);
 });
 
 export const POST = route({ route: 'POST /api/fh/people', auth: 'required', body: CreatePersonBody }, async ({ principal, body }) => {

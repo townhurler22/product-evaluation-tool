@@ -203,7 +203,7 @@ describe('CSV export (FH-157, SEC-18, SEC-19, PT-20)', () => {
     await idea('Plain, with "quotes"');
     const res = await call<string>(exportRoute, { method: 'POST', cookie: member, body: { viewSpec: { view: 'all', sort: { column: 'number', dir: 'asc' } }, columns: ['number', 'title', 'companies', 'arr'] } });
     expect(res.status).toBe(200);
-    expect(res.statements).toBeLessThanOrEqual(3);
+    expect(res.statements).toBeLessThanOrEqual(4); // rate window (SEC-27), rows, audit
     expect(res.headers.get('content-type')).toContain('text/csv');
     expect(res.headers.get('content-disposition')).toMatch(/^attachment; filename="ideas-all-\d{4}-\d{2}-\d{2}\.csv"$/);
     // UTF-8 byte-order mark: read the raw bytes, since text decoding drops it.

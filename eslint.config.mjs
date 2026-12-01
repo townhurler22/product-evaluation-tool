@@ -12,6 +12,8 @@ const onlyService = (mod) => ({
 const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
+  // SEC-14 / SEC-35: user content is never rendered as HTML; the build fails on dangerouslySetInnerHTML.
+  { rules: { "react/no-danger": "error" } },
   {
     files: ["src/modules/fh/**"],
     rules: { "no-restricted-imports": ["error", { patterns: [onlyService("jb"), onlyService("core")] }] },

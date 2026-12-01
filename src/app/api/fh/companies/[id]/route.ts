@@ -7,7 +7,7 @@ import { route } from '@/server/http/route';
 
 export const GET = route({ route: 'GET /api/fh/companies/:id', auth: 'required' }, async ({ principal, params }) => {
   requireMember(principal);
-  return companyDetail(idParam(params), principal.isFeedbackAdmin);
+  return companyDetail(idParam(params), principal.isFeedbackAdmin && !principal.isDemo);
 });
 
 export const PATCH = route({ route: 'PATCH /api/fh/companies/:id', auth: 'required', body: PatchCompanyBody }, async ({ principal, params, body }) => {

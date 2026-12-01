@@ -7,6 +7,7 @@ import { pgliteDialect } from '@/server/db/pglite-dialect';
 import { clearPrincipalCache } from '@/modules/core/auth/principal';
 import { clearSettingsCache } from '@/modules/core/settings';
 import { discardAfterResponse } from '@/server/after';
+import { resetLocalLimits } from '@/modules/core/rate-limit';
 
 export async function freshDb() {
   const pg = await PGlite.create({ extensions: { pg_trgm } });
@@ -15,5 +16,6 @@ export async function freshDb() {
   clearPrincipalCache();
   clearSettingsCache();
   discardAfterResponse();
+  resetLocalLimits();
   return { pg, db, applied };
 }

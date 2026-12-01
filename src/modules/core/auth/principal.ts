@@ -13,13 +13,20 @@ export interface Principal {
   /** Post-delete grant: never implied by a role (OD-03, SEC-02). */
   canDeletePosts: boolean;
   isWorkspaceAdmin: boolean;
+  /**
+   * The shared "Try the demo" account (DECISIONS OD-02). Anyone on the internet can be it, so it never sees external
+   * people's email addresses even though it is a feedback admin (SEC-22; P6 security review finding S-01).
+   */
+  isDemo?: boolean;
 }
 
 interface CachedUser {
-  role: Role; status: string; sessionEpoch: number; grantAdmin: boolean; canDeletePosts: boolean; expires: number;
+  isDemo: boolean; role: Role; status: string; sessionEpoch: number; grantAdmin: boolean; canDeletePosts: boolean; expires: number;
 }
 
 const TTL_MS = 30_000;
+/** Same address as `DEMO_EMAIL` in sign-in.ts (kept here to avoid an import cycle). */
+const DEMO_ACCOUNT_EMAIL = 'demo@example.com';
 const MAX = 10_000;
 const cache = new Map<string, CachedUser>();
 
@@ -28,12 +35,12 @@ async function loadUser(userId: string): Promise<CachedUser | null> {
   const row = await getDb()
     .selectFrom('core_user as u')
     .leftJoin('fh_grant as g', 'g.user_id', 'u.id')
-    .select(['u.role', 'u.status', 'u.session_epoch', 'g.role as grant_role', 'g.can_delete_posts'])
+    .select(['u.email', 'u.role', 'u.status', 'u.session_epoch', 'g.role as grant_role', 'g.can_delete_posts'])
     .where('u.id', '=', userId)
     .executeTakeFirst();
   if (!row) return null;
   return {
-    role: row.role, status: row.status, sessionEpoch: row.session_epoch,
+    isDemo: row.email === DEMO_ACCOUNT_EMAIL, role: row.role, status: row.status, sessionEpoch: row.session_epoch,
     grantAdmin: row.grant_role === 'ADMIN', canDeletePosts: row.can_delete_posts === true,
     expires: Date.now() + TTL_MS,
   };
@@ -56,6 +63,7 @@ export async function loadPrincipal(session: SessionData): Promise<Principal | n
     isFeedbackAdmin: u.role === 'ADMIN' || u.role === 'PRODUCT' || u.grantAdmin,
     canDeletePosts: u.canDeletePosts,
     isWorkspaceAdmin: u.role === 'ADMIN',
+    isDemo: u.isDemo,
   };
 }
 

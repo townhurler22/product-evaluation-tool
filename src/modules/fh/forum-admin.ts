@@ -145,6 +145,7 @@ export interface AdminPost {
 
 /** FH-1106: most votes first, then newest; 50 per page; the only place voter identities are shown. One statement. */
 export async function listForumPosts(p: Principal, forumId: string, offset: number) {
+  const emails = !p.isDemo; // S-01: the shared demo account never sees visitors' email addresses
   const { rows } = await sql<AdminPost & { total: number; forum_ok: boolean }>`
     WITH f AS (SELECT id FROM fh_forum WHERE id = ${forumId}::uuid),
     page AS (
@@ -152,10 +153,10 @@ export async function listForumPosts(p: Principal, forumId: string, offset: numb
       ORDER BY p.vote_count DESC, p.created_at DESC, p.id LIMIT ${ADMIN_POSTS_PAGE} OFFSET ${offset})
     SELECT EXISTS (SELECT 1 FROM f) AS forum_ok, page.id::text, page.title, page.details, page.vote_count AS "voteCount",
       page.created_at AS "createdAt", page.updated_at AS "updatedAt", page.image_count AS "imageCount", page.total::int AS total,
-      (SELECT COALESCE(pe.display_name, pe.email, 'Anonymous') FROM core_person pe WHERE pe.id = page.author_person_id) AS author,
+      (SELECT COALESCE(pe.display_name, CASE WHEN ${emails} THEN pe.email END, 'Anonymous') FROM core_person pe WHERE pe.id = page.author_person_id) AS author,
       (SELECT COALESCE(u.full_name, u.email) FROM core_user u WHERE u.id = page.author_user_id) AS "publishedBy",
       ARRAY(SELECT CASE WHEN v.user_id IS NOT NULL THEN COALESCE(u.full_name, u.email) || ' (team)'
-                        ELSE COALESCE(pe.display_name, pe.email, 'Anonymous') END
+                        ELSE COALESCE(pe.display_name, CASE WHEN ${emails} THEN pe.email END, 'Anonymous') END
             FROM fh_vote v LEFT JOIN core_person pe ON pe.id = v.person_id LEFT JOIN core_user u ON u.id = v.user_id
             WHERE v.post_id = page.id ORDER BY v.created_at, v.id LIMIT ${VOTERS_SHOWN}) AS voters,
       EXISTS (SELECT 1 FROM fh_vote v WHERE v.post_id = page.id AND v.user_id = ${p.userId}::uuid) AS "teamVoted",

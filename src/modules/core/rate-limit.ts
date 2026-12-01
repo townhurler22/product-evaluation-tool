@@ -34,3 +34,21 @@ export async function hit(key: string, limit: number, windowSeconds: number): Pr
   }
   if (count > limit) throw tooMany(windowStart, windowSeconds);
 }
+
+const perInstance = new Map<string, number>();
+
+/**
+ * A per-instance fixed-window limit in memory (SEC-27 rows counted "per instance": staff API, sign-in callback).
+ * No database statement. Throws the same 429 as `hit`.
+ */
+export function localLimit(key: string, limit: number, windowSeconds: number): void {
+  const windowStart = new Date(Math.floor(Date.now() / (windowSeconds * 1000)) * windowSeconds * 1000);
+  const k = `${key}|${windowStart.getTime()}`;
+  if (perInstance.size > 50_000) perInstance.clear();
+  const count = (perInstance.get(k) ?? 0) + 1;
+  perInstance.set(k, count);
+  if (count > limit) throw tooMany(windowStart, windowSeconds);
+}
+
+/** Tests: forget every per-instance counter. */
+export function resetLocalLimits() { perInstance.clear(); local.clear(); }

@@ -11,7 +11,7 @@ const IMAGE_ID = /^[A-Za-z0-9_-]{1,200}$/;
 
 /** JB-1801: over 2,560 px on the long edge → downscaled JPEG at quality 0.9; otherwise kept as is (then stripped of metadata). */
 export async function downscaleIfNeeded(bytes: Buffer): Promise<Buffer> {
-  let meta: sharp.Metadata;
+  let meta: Awaited<ReturnType<ReturnType<typeof sharp>['metadata']>>;
   try { meta = await sharp(bytes).metadata(); } catch { return bytes; } // the sniffer answers 415 for non-images
   const long = Math.max(meta.width ?? 0, meta.height ?? 0);
   if (long <= LONG_EDGE) return bytes;
