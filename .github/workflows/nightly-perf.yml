@@ -1,0 +1,47 @@
+# Nightly PT runs against the live deployment (P6, SPEC §15 "every PT test passes on two consecutive nightly runs").
+# Only scripts that need the public URL and the demo sign-in run here; nothing needs database credentials.
+# Each script labels what it creates and deletes it afterwards; perf:p3 skips PT-19 (PERF_NO_DEBRIS=1) unless the
+# demo account holds the post-delete grant, so no archived forum is left behind. Any FAIL fails the job.
+# Set the repository variable PERF_BASE_URL (Settings > Secrets and variables > Actions > Variables).
+name: Nightly performance
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+concurrency: { group: nightly-perf, cancel-in-progress: false }
+jobs:
+  perf:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      BASE: ${{ vars.PERF_BASE_URL || 'https://product-evaluation-tool-two.vercel.app' }}
+      PERF_NO_DEBRIS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: 10 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      # Every step runs even if an earlier one failed, so one night shows every result; the job fails if any did.
+      - name: P0 (PT-06, PT-07, PT-08, ARC-32)
+        run: pnpm perf:p0 "$BASE"
+      - name: P1 (PT-01, PT-02, PT-03, PT-05 server, PT-20)
+        if: success() || failure()
+        run: pnpm perf:p1 "$BASE"
+      - name: P2 (PT-17, triage, reporting)
+        if: success() || failure()
+        run: pnpm perf:p2 "$BASE"
+      - name: P3 (PT-19)
+        if: success() || failure()
+        run: pnpm perf:p3 "$BASE"
+      - name: P4 (PT-09, PT-10 server, PT-13, PT-15 boards)
+        if: success() || failure()
+        run: pnpm perf:p4 "$BASE"
+      - name: P5 (PT-14, PT-18)
+        if: success() || failure()
+        run: pnpm perf:p5 "$BASE"
+      - name: Browser (PT-04, PT-10 interactive, PT-11, PT-12)
+        if: success() || failure()
+        run: pnpm perf:browser "$BASE"

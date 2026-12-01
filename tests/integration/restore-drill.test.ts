@@ -37,7 +37,7 @@ async function seedSource() {
   return { person };
 }
 
-describe('restore drill (NFR-30)', () => {
+describe('restore drill (NFR-30)', { timeout: 120_000 }, () => { // two databases per test
   it('restores every table with identical row counts and working identity sequences', async () => {
     await seedSource();
     const snap = await exportSnapshot(ctx.pg);
