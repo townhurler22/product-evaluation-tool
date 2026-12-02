@@ -14,7 +14,7 @@ import { keys } from '../_lib/data';
 import { nextSort, widthOf, type Layout } from '../_lib/layout';
 import { rowStore, useRow } from '../_lib/rows';
 import { fmtCount } from '../_lib/selection';
-import { OVERSCAN, ROW_HEIGHT } from '../_lib/table-config';
+import { COL_OVERSCAN, OVERSCAN, ROW_HEIGHT, ROW_SLOTS } from '../_lib/table-config';
 import type { ListQuery, Filters } from './ideas-workspace';
 import { Cell } from './cells';
 import CellEditor from './cell-editor';
@@ -37,7 +37,28 @@ export default function IdeasTable(p: Props) {
   const cols = useMemo(() => layout.order.filter((c) => !layout.hidden.includes(c) && COLUMN_BY_ID[c]), [layout]);
   const widths = useMemo(() => cols.map((c) => widthOf(layout, c)), [cols, layout]);
   const totalWidth = 44 + widths.reduce((a, b) => a + b, 0);
+  // Left edge of each data column (after the 44 px selection column).
+  const offsets = useMemo(() => { let x = 44; return widths.map((w) => { const at = x; x += w; return at; }); }, [widths]);
   const scrollRef = useRef<HTMLDivElement>(null);
+  // Horizontal windowing (PT-04): rows render only the columns in view plus COL_OVERSCAN on each side. Cells are
+  // absolutely positioned at their column offset, so any subset lays out exactly as the full row did.
+  const [colRange, setColRange] = useState<[number, number]>([0, Number.MAX_SAFE_INTEGER]);
+  const measureCols = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const left = el.scrollLeft, right = left + el.clientWidth;
+    let first = offsets.findIndex((x, i) => x + widths[i] > left);
+    if (first < 0) first = offsets.length - 1;
+    let last = first;
+    while (last + 1 < offsets.length && offsets[last + 1] < right) last++;
+    const next: [number, number] = [Math.max(0, first - COL_OVERSCAN), Math.min(offsets.length - 1, last + COL_OVERSCAN)];
+    setColRange((cur) => (cur[0] === next[0] && cur[1] === next[1] ? cur : next));
+  }, [offsets, widths]);
+  useLayoutEffect(() => {
+    measureCols();
+    window.addEventListener('resize', measureCols);
+    return () => window.removeEventListener('resize', measureCols);
+  }, [measureCols]);
   const v = useVirtualizer({ count: ids.length, getScrollElement: () => scrollRef.current, estimateSize: () => ROW_HEIGHT, overscan: OVERSCAN });
   const items = v.getVirtualItems();
 
@@ -61,6 +82,15 @@ export default function IdeasTable(p: Props) {
     el?.focus({ preventScroll: false });
   }, [active]);
   useLayoutEffect(() => { if (active && !editing) { if (active.r >= 0) v.scrollToIndex(active.r); requestAnimationFrame(focusActive); } }, [active, editing, focusActive, v]);
+  // The active cell is always rendered (see Row), so focus works for a column outside the window; bring it into view.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!active || active.r < 0 || active.c < 1 || !el) return;
+    const x = offsets[active.c - 1], w = widths[active.c - 1];
+    if (x === undefined) return;
+    if (x < el.scrollLeft + 44) el.scrollLeft = Math.max(0, x - 44);
+    else if (x + w > el.scrollLeft + el.clientWidth) el.scrollLeft = x + w - el.clientWidth;
+  }, [active, offsets, widths]);
 
   const colAt = (c: number) => (c === 0 ? '__select' : cols[c - 1]);
   const editableKind = (col: string) => (isAdmin ? COLUMN_BY_ID[col]?.edit : undefined);
@@ -170,7 +200,7 @@ export default function IdeasTable(p: Props) {
           All {fmtCount(ids.length)} loaded ideas are selected. <button className="underline" onClick={() => void p.onSelectAllMatching()}>Select all {fmtCount(p.total)} matching ideas</button>
         </div>
       )}
-      <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto" onScroll={() => setFilterCol(null)}>
+      <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto" onScroll={() => { setFilterCol((f) => (f ? null : f)); measureCols(); }}>
         <div ref={gridRef} role="grid" aria-label="Ideas" aria-rowcount={p.total + 1} aria-colcount={cols.length + 1}
           aria-multiselectable="true" onKeyDown={onKeyDown} style={{ width: totalWidth, minWidth: '100%' }} className="relative text-sm">
           <div role="row" aria-rowindex={1} className="sticky top-0 z-10 flex border-b border-[var(--border)] bg-[var(--bg)] font-semibold">
@@ -211,7 +241,8 @@ export default function IdeasTable(p: Props) {
           <div style={{ height: v.getTotalSize(), position: 'relative' }}>
             {!p.list.isLoading && !ids.length && <p className="p-4 text-[var(--muted)]">No ideas match this view.</p>}
             {items.map((it) => (
-              <Row key={ids[it.index]} id={ids[it.index]} index={it.index} top={it.start} cols={cols} widths={widths}
+              <Row key={it.index % ROW_SLOTS} id={ids[it.index]} index={it.index} top={it.start} cols={cols} widths={widths} offsets={offsets}
+                firstCol={colRange[0]} lastCol={colRange[1]}
                 lookups={lookups} view={p.view} selected={p.selected.has(ids[it.index])} open={p.openId === ids[it.index]}
                 activeCol={active?.r === it.index ? active.c : -1} onToggle={onRowToggle} onOpen={onRowOpen}
                 onActivate={onRowActivate} />
@@ -234,25 +265,25 @@ export default function IdeasTable(p: Props) {
 }
 
 /** One row, memoised by id and its cached version (PERF-11). */
-const Row = memo(function Row({ id, index, top, cols, widths, lookups, view, selected, open, activeCol, onToggle, onOpen, onActivate }: {
-  id: string; index: number; top: number; cols: string[]; widths: number[]; lookups?: Lookups; view: View; selected: boolean; open: boolean;
+const Row = memo(function Row({ id, index, top, cols, widths, offsets, firstCol, lastCol, lookups, view, selected, open, activeCol, onToggle, onOpen, onActivate }: {
+  id: string; index: number; top: number; cols: string[]; widths: number[]; offsets: number[]; firstCol: number; lastCol: number; lookups?: Lookups; view: View; selected: boolean; open: boolean;
   activeCol: number; onToggle: (id: string) => void; onOpen: (id: string) => void; onActivate: (r: number, c: number) => void;
 }) {
   const row = useRow(id);
   if (!row) return null;
   return (
     <div role="row" aria-rowindex={index + 2} aria-selected={selected}
-      className={`absolute left-0 flex w-full border-b border-[var(--border)] ${open ? 'bg-[var(--hover)]' : selected ? 'bg-[var(--panel)]' : ''}`}
-      style={{ top, height: ROW_HEIGHT }}>
-      <div role="gridcell" data-cell={`${index}:0`} tabIndex={activeCol === 0 ? 0 : -1} onFocus={() => onActivate(index, 0)}
-        className="flex w-11 shrink-0 items-center justify-center">
+      className={`absolute left-0 w-full border-b border-[var(--border)] ${open ? 'bg-[var(--hover)]' : selected ? 'bg-[var(--panel)]' : ''}`}
+      style={{ top, height: ROW_HEIGHT, contain: 'strict' }}>{/* fixed-size row: layout and paint stay inside it */}
+      <div role="gridcell" aria-colindex={1} data-cell={`${index}:0`} tabIndex={activeCol === 0 ? 0 : -1} onFocus={() => onActivate(index, 0)}
+        className="absolute inset-y-0 left-0 flex w-11 items-center justify-center">
         <input type="checkbox" tabIndex={-1} className="h-4 w-4" aria-label={`Select #${row.number} ${row.title}`} checked={selected} onChange={() => onToggle(id)} />
       </div>
-      {cols.map((col, i) => (
-        <div key={col} role="gridcell" data-cell={`${index}:${i + 1}`} tabIndex={activeCol === i + 1 ? 0 : -1}
+      {cols.map((col, i) => ((i >= firstCol && i <= lastCol) || activeCol === i + 1) && (
+        <div key={col} role="gridcell" aria-colindex={i + 2} data-cell={`${index}:${i + 1}`} tabIndex={activeCol === i + 1 ? 0 : -1}
           onFocus={() => onActivate(index, i + 1)}
           onClick={col === 'title' ? () => onOpen(id) : undefined}
-          className={`flex shrink-0 items-center overflow-hidden px-2 ${col === 'title' ? 'cursor-pointer' : ''}`} style={{ width: widths[i] }}>
+          className={`absolute inset-y-0 flex items-center overflow-hidden px-2 ${col === 'title' ? 'cursor-pointer' : ''}`} style={{ left: offsets[i], width: widths[i] }}>
           <Cell row={row} col={col} lookups={lookups} view={view} />
         </div>
       ))}
