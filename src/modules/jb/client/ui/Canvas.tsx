@@ -11,13 +11,17 @@ import { childrenOf, connect, deleteNodes, DragSession, duplicate, nearestInDire
 import { useBoard, useReadOnly, useStoreSelect, useUi } from '../context';
 import { CANVAS_PROPS, FlowEdgeCache, FlowNodeCache, hiddenByCollapse, type FlowNode } from '../flow';
 import type { Cursor } from '../live';
+import FarEdges from './FarEdges';
 import { FAR_ZOOM, FarZoomContext, NODE_TYPES } from './nodes';
 
-const farZoom = (s: ReactFlowState) => s.transform[2] < FAR_ZOOM;
+// Far until a queued fit-to-board has run: a large board opens fitted far out, and starting near would mount every
+// card with live handles, every connector and the minimap only to replace them all once the fit lands (PT-10).
+const farZoom = (s: ReactFlowState) => s.fitViewQueued || s.transform[2] < FAR_ZOOM;
 // Literal props hoisted so each render passes the same references (see the handlers below).
 const PAN_BUTTONS = [1, 2];
 const MULTI_KEYS = ['Shift', 'Meta', 'Control'];
 const PRO_OPTIONS = { hideAttribution: true };
+const NO_EDGES: Edge[] = [];
 
 export interface Pin { id: string; x: number; y: number; resolved: boolean; count: number }
 
@@ -208,10 +212,10 @@ export default function Canvas({ pins, cursors, onPin, onPointer, onViewport, in
 
   return (
     <FarZoomContext.Provider value={far}>
-    <div className="jb-canvas" onKeyDown={onKeyDown} onPointerMove={hasPointer ? onPointerMove : undefined}>
+    <div className={`jb-canvas ${far ? 'jb-far' : ''}`} onKeyDown={onKeyDown} onPointerMove={hasPointer ? onPointerMove : undefined}>
       <ReactFlow<FlowNode>
         {...CANVAS_PROPS}
-        nodes={nodes} edges={edges} nodeTypes={NODE_TYPES}
+        nodes={nodes} edges={far ? NO_EDGES : edges} nodeTypes={NODE_TYPES}
         onNodesChange={onNodesChange}
         onNodeDragStart={onNodeDragStart} onNodeDrag={onNodeDrag} onNodeDragStop={onNodeDragStop}
         onConnect={onConnect} connectionMode={ConnectionMode.Loose}
@@ -229,7 +233,10 @@ export default function Canvas({ pins, cursors, onPin, onPointer, onViewport, in
       >
         <Background gap={24} />
         {!presentation && <Controls showInteractive={false} />}
-        {!presentation && <MiniMap pannable zoomable ariaLabel="Board overview" />}
+        {/* Far out the canvas already shows the board as an overview, so the minimap (one store subscriber per card)
+            is left out and connectors are drawn by FarEdges (see FAR_ZOOM). */}
+        {!presentation && !far && <MiniMap pannable zoomable ariaLabel="Board overview" />}
+        {far && <FarEdges edges={edges} />}
         <ViewportPortal>
           {pins.map((p) => (
             <button key={p.id} type="button" className={`jb-pin ${p.resolved ? 'jb-pin-resolved' : ''}`} style={{ transform: `translate(${p.x}px, ${p.y}px)` }}

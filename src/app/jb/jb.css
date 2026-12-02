@@ -19,7 +19,12 @@
 .jb-banners { padding: 4px 12px; }
 .jb-banner { margin: 4px 0; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; display: flex; gap: 8px; align-items: center; }
 .jb-body { position: relative; flex: 1; display: flex; min-height: 0; }
-.jb-canvas { flex: 1; min-width: 0; height: 100%; }
+.jb-canvas { flex: 1; min-width: 0; height: 100%; user-select: none; } /* dragging cards must not run text selection over the board */
+/* Far zoom (FAR_ZOOM in nodes.tsx): text is under 4 px there, so card contents are not painted. visibility keeps
+   their layout, so cards keep exactly their size (and connectors their anchor points); each card's accessible name
+   is on its canvas node. Painting 2,000 cards' contents cost more than a frame per drag move (PT-11). */
+.jb-far .jb-card > * { visibility: hidden; }
+.jb-far .jb-card { box-shadow: none; border-color: var(--muted); }
 .jb-sidebar { width: 320px; border-left: 1px solid var(--border); overflow-y: auto; }
 .jb-side { padding: 12px; display: flex; flex-direction: column; gap: 8px; }
 .jb-side h2, .jb-panel h2 { font-size: 1rem; font-weight: 700; margin: 0; }
@@ -87,6 +92,13 @@
 .jb-comment-badge { position: absolute; top: -10px; right: -10px; min-width: 22px; height: 22px; border-radius: 11px; background: var(--accent); color: var(--bg); font-size: 0.75rem; display: grid; place-items: center; }
 .jb-handle { width: 10px !important; height: 10px !important; background: var(--accent) !important; }
 .jb-handle-hidden { opacity: 0; pointer-events: none; width: 1px !important; height: 1px !important; }
+/* Far-zoom static handles: measured by React Flow (layout only), never painted (nodes.tsx, FAR_ZOOM). */
+.jb-handle-far { visibility: hidden; pointer-events: none; }
+/* Far-zoom connectors (FarEdges.tsx): one svg under the cards, styled like React Flow's default and hierarchy edges. */
+.jb-far-edges { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
+.jb-far-edge { fill: none; stroke: var(--xy-edge-stroke, var(--xy-edge-stroke-default)); stroke-width: var(--xy-edge-stroke-width, var(--xy-edge-stroke-width-default)); }
+.jb-far-hierarchy { stroke: var(--muted); stroke-dasharray: 4 4; }
+.jb-far-arrow { fill: var(--xy-edge-stroke, var(--xy-edge-stroke-default)); stroke: var(--xy-edge-stroke, var(--xy-edge-stroke-default)); stroke-width: 1; stroke-linejoin: round; }
 .jb-pin { position: absolute; width: 26px; height: 26px; border-radius: 13px 13px 13px 2px; background: #f59e0b; color: #111; font-size: 0.75rem; font-weight: 700; border: 0; pointer-events: all; }
 .jb-pin-resolved { background: #9ca3af; }
 .jb-cursor { position: absolute; pointer-events: none; display: flex; gap: 2px; align-items: flex-start; }

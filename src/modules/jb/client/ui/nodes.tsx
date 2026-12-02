@@ -26,7 +26,9 @@ const SIDES = [['top', Position.Top], ['right', Position.Right], ['bottom', Posi
  * Far zoom (level of detail, PT-10, PT-11): below FAR_ZOOM the canvas shows the whole of a large board at once, so
  * every card is mounted. A React Flow <Handle> subscribes to the canvas store, and 2,000 cards with live handles meant
  * thousands of selectors on every drag frame. Far out, cards draw static handle elements with the same classes and
- * data attributes, so React Flow measures the same handle bounds and connectors attach exactly as before; starting a
+ * data attributes, so React Flow measures the same handle bounds and connectors attach exactly as before. They are
+ * not painted (`jb-handle-far`, visibility hidden): each handle is a transformed element and so its own paint chunk,
+ * and 8,000 of them made the browser's layer assignment take about 25 ms per drag frame. Starting a
  * new connector needs live handles, which come back as soon as the view is zoomed in past FAR_ZOOM (cards are then
  * about 70 px wide). The flag is one context value set by the canvas, so crossing the threshold re-renders cards once.
  */
@@ -41,7 +43,7 @@ function Handles({ id, show }: { id: string; show: boolean }) {
       <>
         {SIDES.map(([side, pos]) => (
           <div key={side} data-handleid={handleId(side)} data-nodeid={id} data-handlepos={pos} data-id={`${id}-${handleId(side)}-source`}
-            className={`react-flow__handle react-flow__handle-${pos} nodrag nopan source ${className}`} />
+            className={`react-flow__handle react-flow__handle-${pos} nodrag nopan source ${className} jb-handle-far`} />
         ))}
       </>
     );
@@ -49,6 +51,13 @@ function Handles({ id, show }: { id: string; show: boolean }) {
   // One handle per side; the canvas uses loose connection mode, so a connector can start or end on any of them.
   return <>{SIDES.map(([side, pos]) => <Handle key={side} id={handleId(side)} type="source" position={pos} isConnectable={show} className={className} />)}</>;
 }
+
+/**
+ * Node components read only `id` and `selected`; everything else comes from per-node selectors. React Flow also
+ * passes the absolute position and drag state, which change on every drag frame, so the default shallow compare
+ * re-rendered each dragged card per frame (PT-11). Compare the two props that matter.
+ */
+const sameNodeProps = (a: NodeProps<FlowNode>, b: NodeProps<FlowNode>) => a.id === b.id && a.selected === b.selected;
 
 function useCommon(id: string) {
   useRenderCount(id);
@@ -112,7 +121,7 @@ const DesignCardNode = memo(function DesignCardNode({ id, selected }: NodeProps<
       {childCount > 0 && <div className="jb-card-children">{childCount} hidden sub-items</div>}
     </Frame>
   );
-});
+}, sameNodeProps);
 
 const ProductCardNode = memo(function ProductCardNode({ id, selected }: NodeProps<FlowNode>) {
   const rec = useNodeRec(id);
@@ -129,7 +138,7 @@ const ProductCardNode = memo(function ProductCardNode({ id, selected }: NodeProp
       <DemandOnCard id={id} />{/* JB-503: demand band, target date and attention badge */}
     </Frame>
   );
-});
+}, sameNodeProps);
 
 const SectionNode = memo(function SectionNode({ id, selected }: NodeProps<FlowNode>) {
   const rec = useNodeRec(id);
@@ -142,7 +151,7 @@ const SectionNode = memo(function SectionNode({ id, selected }: NodeProps<FlowNo
       <div className="jb-section-label" style={{ color: colourOf(s.color) }}>{s.label}</div>
     </div>
   );
-});
+}, sameNodeProps);
 
 const TEXT_SIZE: Record<string, string> = { s: '0.8rem', m: '1rem', l: '1.4rem', xl: '2rem' };
 const TEXT_FONT: Record<string, string> = { sans: 'inherit', serif: 'Georgia, serif', mono: 'ui-monospace, monospace' };
@@ -156,7 +165,7 @@ const TextNode = memo(function TextNode({ id, selected }: NodeProps<FlowNode>) {
       {t.text || ' '}
     </div>
   );
-});
+}, sameNodeProps);
 
 const StatsNode = memo(function StatsNode({ id, selected }: NodeProps<FlowNode>) {
   const rec = useNodeRec(id);
@@ -184,14 +193,14 @@ const StatsNode = memo(function StatsNode({ id, selected }: NodeProps<FlowNode>)
       <div className="jb-quiet">{r.total} Design cards</div>
     </div>
   );
-});
+}, sameNodeProps);
 
 /** JB-305: an unknown kind is shown, movable and deletable, and its data is never rewritten. */
 const UnsupportedNode = memo(function UnsupportedNode({ id, selected }: NodeProps<FlowNode>) {
   const rec = useNodeRec(id);
   if (!rec) return null;
   return <div className={`jb-card jb-unsupported ${selected ? 'jb-selected' : ''}`}>Unsupported card ({rec.kind})</div>;
-});
+}, sameNodeProps);
 
 export const NODE_TYPES = {
   'design-card': DesignCardNode, 'product-card': ProductCardNode, section: SectionNode, text: TextNode, stats: StatsNode,
