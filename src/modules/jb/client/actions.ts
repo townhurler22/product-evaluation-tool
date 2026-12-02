@@ -1,6 +1,6 @@
 // Editing actions (§8.2 to §8.9). Each builds ops and hands them to the store as ONE undo step.
 // Pure apart from the store, so they are unit-tested without React.
-import { getKind, readDesignCard, readProductCard, readSection, readText } from '../kinds';
+import { designParentId, getKind, readDesignCard, readProductCard, readSection, readText } from '../kinds';
 import { insideSection, nodeSize, wouldCycle, effectiveArea } from '../derive';
 import type { NodeRec, Op } from '../ops';
 import { keyBetween } from '../sortkey';
@@ -30,7 +30,7 @@ export function childrenOf(nodes: Map<string, NodeRec>): Map<string, string[]> {
   const out = new Map<string, string[]>();
   for (const n of nodes.values()) {
     if (n.kind !== 'design-card') continue;
-    const p = readDesignCard(n.data).parentId;
+    const p = designParentId(n.data);
     if (p && nodes.has(p)) { const l = out.get(p) ?? []; l.push(n.id); out.set(p, l); }
   }
   return out;

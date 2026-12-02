@@ -2,12 +2,12 @@
 // Node components (JB-401, JB-501, JB-601 to JB-603, JB-305). Each reads ITS record and ITS transient
 // state through per-node selectors (D-14), so an edit or drag elsewhere does not re-render it.
 import { Handle, Position, type NodeProps } from '@xyflow/react';
-import { memo, type ReactNode } from 'react';
-import { readDesignCard, readProductCard, readSection, readStats, readText } from '../../kinds';
+import { createContext, memo, useContext, type ReactNode } from 'react';
+import { designCollapsed, readDesignCard, readProductCard, readSection, readStats, readText } from '../../kinds';
 import { computeStats, freshness, insideSection, readThresholds, STATUS_FIELD_ID } from '../../derive';
 import { useBoard, useNodeRec, useReadOnly, useStoreSelect, useUi } from '../context';
 import { childrenOf, descendants } from '../actions';
-import type { FlowNode } from '../flow';
+import { handleId, type FlowNode } from '../flow';
 import { DemandOnCard } from './DemandCard';
 
 export const COLOUR: Record<string, string> = {
@@ -21,17 +21,33 @@ export const renderCounts = new Map<string, number>();
 function useRenderCount(id: string) { renderCounts.set(id, (renderCounts.get(id) ?? 0) + 1); }
 
 const SIDES = [['top', Position.Top], ['right', Position.Right], ['bottom', Position.Bottom], ['left', Position.Left]] as const;
-function Handles({ show }: { show: boolean }) {
-  return (
-    <>
-      {SIDES.map(([side, pos]) => (
-        <span key={side}>
-          <Handle id={`s-${side}`} type="source" position={pos} isConnectable={show} className={show ? 'jb-handle' : 'jb-handle-hidden'} />
-          <Handle id={`t-${side}`} type="target" position={pos} isConnectable={show} className="jb-handle-hidden" />
-        </span>
-      ))}
-    </>
-  );
+
+/**
+ * Far zoom (level of detail, PT-10, PT-11): below FAR_ZOOM the canvas shows the whole of a large board at once, so
+ * every card is mounted. A React Flow <Handle> subscribes to the canvas store, and 2,000 cards with live handles meant
+ * thousands of selectors on every drag frame. Far out, cards draw static handle elements with the same classes and
+ * data attributes, so React Flow measures the same handle bounds and connectors attach exactly as before; starting a
+ * new connector needs live handles, which come back as soon as the view is zoomed in past FAR_ZOOM (cards are then
+ * about 70 px wide). The flag is one context value set by the canvas, so crossing the threshold re-renders cards once.
+ */
+export const FAR_ZOOM = 0.3;
+export const FarZoomContext = createContext(false);
+
+function Handles({ id, show }: { id: string; show: boolean }) {
+  const far = useContext(FarZoomContext);
+  const className = show ? 'jb-handle' : 'jb-handle-hidden';
+  if (far) {
+    return (
+      <>
+        {SIDES.map(([side, pos]) => (
+          <div key={side} data-handleid={handleId(side)} data-nodeid={id} data-handlepos={pos} data-id={`${id}-${handleId(side)}-source`}
+            className={`react-flow__handle react-flow__handle-${pos} nodrag nopan source ${className}`} />
+        ))}
+      </>
+    );
+  }
+  // One handle per side; the canvas uses loose connection mode, so a connector can start or end on any of them.
+  return <>{SIDES.map(([side, pos]) => <Handle key={side} id={handleId(side)} type="source" position={pos} isConnectable={show} className={className} />)}</>;
 }
 
 function useCommon(id: string) {
@@ -67,7 +83,7 @@ const DesignCardNode = memo(function DesignCardNode({ id, selected }: NodeProps<
   const shownFields = useStoreSelect((s) => s.view.fields);
   const childCount = useStoreSelect((s) => {
     const n = s.view.nodes.get(id);
-    return n && readDesignCard(n.data).collapsed ? descendants(id, childrenOf(s.view.nodes)).length : 0;
+    return n && designCollapsed(n.data) ? descendants(id, childrenOf(s.view.nodes)).length : 0;
   });
   if (!rec) return null;
   const d = readDesignCard(rec.data);
@@ -75,7 +91,7 @@ const DesignCardNode = memo(function DesignCardNode({ id, selected }: NodeProps<
   const extra = [...shownFields.values()].filter((f) => f.showOnCard && f.id !== STATUS_FIELD_ID && d.fieldValues[f.id] !== undefined && d.fieldValues[f.id] !== '');
   return (
     <Frame id={id} dimmed={dimmed} highlighted={highlighted} selected={selected} comments={comments} className={`jb-design ${d.cardSize === 'large' ? 'jb-large' : ''}`}>
-      <Handles show={!readOnly} />
+      <Handles id={id} show={!readOnly} />
       <div className="jb-card-title">{d.title}</div>
       <div className="jb-card-meta">
         <StatusPill optionId={String(d.fieldValues[STATUS_FIELD_ID] ?? '')} />
@@ -105,7 +121,7 @@ const ProductCardNode = memo(function ProductCardNode({ id, selected }: NodeProp
   const p = readProductCard(rec.data);
   return (
     <Frame id={id} dimmed={dimmed} highlighted={highlighted} selected={selected} comments={comments} className="jb-product">
-      <Handles show={!readOnly} />
+      <Handles id={id} show={!readOnly} />
       <div className="jb-product-band">Product</div>
       <div className="jb-card-title">{p.title}</div>
       {p.journeyStage && <div className="jb-quiet">Stage: {p.journeyStage}</div>}

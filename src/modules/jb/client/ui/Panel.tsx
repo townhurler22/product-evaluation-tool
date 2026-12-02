@@ -1,12 +1,12 @@
 'use client';
 // Details panel (JB-402, JB-404, JB-502, JB-602, JB-603, JB-701). Every edit is one node.patch that sets
 // updatedAt; typing in one field coalesces into one undo step (JB-1702). Read-only viewers get text, no inputs (JB-207).
-import { useEffect, useState, type ReactNode } from 'react';
-import { getKind, readDesignCard, readProductCard, readSection, readStats, readText, SECTION_COLOURS, TEXT_FONTS, TEXT_SIZES } from '../../kinds';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { designParentId, designTitle, getKind, readDesignCard, readProductCard, readSection, readStats, readText, SECTION_COLOURS, TEXT_FONTS, TEXT_SIZES } from '../../kinds';
 import { effectiveArea, STATUS_FIELD_ID } from '../../derive';
 import type { FieldRec, NodeRec } from '../../ops';
 import { safeUrl, SAFE_LINK_REL } from '@/lib/text';
-import { assignParent, childrenOf, deleteNodes, markReviewed, newLocalId, patchCard, setFieldValue } from '../actions';
+import { assignParent, deleteNodes, markReviewed, newLocalId, patchCard, setFieldValue } from '../actions';
 import { useBoard, useNodeRec, useReadOnly, useStoreSelect, useUi } from '../context';
 import { uploadBoardImages } from '../uploads';
 
@@ -136,15 +136,39 @@ function Comparison({ node, readOnly }: { node: NodeRec; readOnly: boolean }) {
   );
 }
 
+function hasChildren(nodes: Map<string, NodeRec>, id: string): boolean {
+  for (const n of nodes.values()) if (n.kind === 'design-card' && designParentId(n.data) === id) return true;
+  return false;
+}
+
+/**
+ * The Parent picker lists every other Design card. Typing in this panel changes only this card, so the list is
+ * selected as id and title pairs, kept by reference while they are unchanged, and the options re-render only when
+ * they change: rebuilding 2,000 options on every keystroke dominated typing on a large board (PT-12, PERF-B14).
+ */
+function ParentOptions({ selfId }: { selfId: string }) {
+  const kept = useRef<[string, string][]>([]);
+  const list = useStoreSelect((s) => {
+    const out: [string, string][] = [];
+    for (const n of s.view.nodes.values()) if (n.kind === 'design-card' && n.id !== selfId) out.push([n.id, designTitle(n.data)]);
+    const prev = kept.current;
+    if (prev.length !== out.length || out.some(([id, t], i) => prev[i][0] !== id || prev[i][1] !== t)) kept.current = out;
+    return kept.current;
+  });
+  return useMemo(() => (
+    <>
+      <option value="">No parent</option>
+      {list.map(([id, title]) => <option key={id} value={id}>{title}</option>)}
+    </>
+  ), [list]);
+}
+
 function DesignPanel({ node, readOnly }: { node: NodeRec; readOnly: boolean }) {
   const { store, ui, me } = useBoard();
   const d = readDesignCard(node.data);
   const fields = useStoreSelect((s) => s.view.fields);
   const showSummary = useStoreSelect((s) => s.view.settings.showChangeSummary === true);
-  const others = useStoreSelect((s) => s.revision);
-  void others;
-  const cards = [...store.view.nodes.values()].filter((n) => n.kind === 'design-card' && n.id !== node.id);
-  const kids = childrenOf(store.view.nodes).get(node.id) ?? [];
+  const hasKids = useStoreSelect((s) => hasChildren(s.view.nodes, node.id));
   const p = (data: Record<string, unknown>) => patchCard(store, node.id, data);
   return (
     <>
@@ -162,7 +186,7 @@ function DesignPanel({ node, readOnly }: { node: NodeRec; readOnly: boolean }) {
       {!readOnly && (
         <div className="jb-actions">
           <button type="button" onClick={() => markReviewed(store, [node.id], me?.name ?? 'Someone')}>Mark reviewed</button>
-          <button type="button" onClick={() => p({ collapsed: !d.collapsed })} disabled={!kids.length}>{d.collapsed ? 'Expand sub-items' : 'Collapse sub-items'}</button>
+          <button type="button" onClick={() => p({ collapsed: !d.collapsed })} disabled={!hasKids}>{d.collapsed ? 'Expand sub-items' : 'Collapse sub-items'}</button>
           <button type="button" onClick={() => p({ cardSize: d.cardSize === 'large' ? 'normal' : 'large' })}>{d.cardSize === 'large' ? 'Normal size' : 'Large size'}</button>
           <label className="jb-check"><input type="checkbox" checked={d.excludeFromStats} onChange={(e) => p({ excludeFromStats: e.target.checked })} /> Leave out of statistics</label>
           <label className="jb-field">
@@ -172,8 +196,7 @@ function DesignPanel({ node, readOnly }: { node: NodeRec; readOnly: boolean }) {
               const inherit = parent ? window.confirm('Should this card inherit the parent\'s area? OK clears its own area; Cancel keeps it.') : false;
               if (!assignParent(store, [node.id], parent, inherit)) window.alert('A card cannot be its own ancestor.');
             }}>
-              <option value="">No parent</option>
-              {cards.map((c) => <option key={c.id} value={c.id}>{readDesignCard(c.data).title}</option>)}
+              <ParentOptions selfId={node.id} />
             </select>
           </label>
           <button type="button" className="jb-danger" onClick={() => { deleteNodes(store, [node.id], 'keep'); ui.set({ panelNodeId: null }); }}>Delete card</button>

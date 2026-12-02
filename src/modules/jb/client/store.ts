@@ -69,6 +69,12 @@ export class BoardStore {
     this.notify();
   }
 
+  /** A new view object after local ops; the fields map is replaced only when a field op applied (see recompute). */
+  private nextView(applied: Op[]): BoardDoc {
+    const fields = applied.some((o) => o.type === 'field') ? new Map(this.view.fields) : this.view.fields;
+    return { ...this.view, fields };
+  }
+
   outboxOps(): Op[] { return [...(this.inflight?.ops ?? []), ...this.pending]; }
   get unsentCount() { return this.outboxOps().length; }
 
@@ -88,7 +94,7 @@ export class BoardStore {
       if (inv) inverses.unshift(inv);
     }
     if (!applied.length) return false; // JB-1702: an action that changes nothing records no step
-    this.view = { ...this.view, fields: new Map(this.view.fields) };
+    this.view = this.nextView(applied);
     for (const op of applied) this.pending = foldInto(this.pending, op);
     if (opts.history !== false) this.record(applied, inverses, opts.key ?? null);
     this.notify();
@@ -138,7 +144,7 @@ export class BoardStore {
     if (!step) return 'nothing';
     const { done, inverses } = this.replay(step, step.inverses);
     if (!done.length) { this.notify(); return 'skipped'; } // "Nothing to undo — others have changed these items"
-    this.view = { ...this.view, fields: new Map(this.view.fields) };
+    this.view = this.nextView(done);
     for (const op of done) this.pending = foldInto(this.pending, op);
     this.redoStack.push({ key: null, at: Date.now(), ops: done, inverses, startTick: this.remoteTick });
     this.notify(); this.onLocalEdit?.();
@@ -151,7 +157,7 @@ export class BoardStore {
     if (!step) return 'nothing';
     const { done, inverses } = this.replay(step, step.inverses);
     if (!done.length) { this.notify(); return 'skipped'; }
-    this.view = { ...this.view, fields: new Map(this.view.fields) };
+    this.view = this.nextView(done);
     for (const op of done) this.pending = foldInto(this.pending, op);
     this.undoStack.push({ key: null, at: Date.now(), ops: done, inverses, startTick: this.remoteTick });
     this.notify(); this.onLocalEdit?.();
@@ -211,7 +217,10 @@ export class BoardStore {
       if (base) m.set(id, structuredClone(base)); else m.delete(id);
       for (const o of outbox) if (o.type === type && o.id === id) applyOp(v, o);
     }
-    this.view = { ...v, fields: new Map(v.fields) }; // fields are few; a new map lets field selectors see changes
+    // Fields are few; a new map lets field selectors see changes. Only when a field changed: every card selects the
+    // fields map, so a new one on every edit re-rendered every card (PERF-B14, PT-12).
+    const fieldTouched = [...touched].some((k) => k.startsWith('field:'));
+    this.view = { ...v, fields: fieldTouched ? new Map(v.fields) : v.fields };
     this.notify();
   }
 

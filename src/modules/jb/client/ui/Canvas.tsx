@@ -2,16 +2,22 @@
 // The board canvas (JB-201 to JB-205, JB-701, NFR-04) on React Flow (@xyflow/react).
 // Drag positions live in React Flow's own state; the store sees one batch on drag stop (PERF-22, D-16).
 import {
-  Background, ConnectionMode, Controls, MiniMap, ReactFlow, ViewportPortal, applyNodeChanges, useReactFlow,
-  type Connection, type Edge, type NodeChange, type OnNodeDrag,
+  Background, ConnectionMode, Controls, MiniMap, ReactFlow, ViewportPortal, applyNodeChanges, useReactFlow, useStore,
+  type Connection, type Edge, type NodeChange, type OnNodeDrag, type OnMove, type ReactFlowState,
 } from '@xyflow/react';
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { STATUS_FIELD_ID } from '../../derive';
 import { childrenOf, connect, deleteNodes, DragSession, duplicate, nearestInDirection, nodeLabel, nudge } from '../actions';
 import { useBoard, useReadOnly, useStoreSelect, useUi } from '../context';
-import { buildEdges, CANVAS_PROPS, FlowNodeCache, hiddenByCollapse, type FlowNode } from '../flow';
+import { CANVAS_PROPS, FlowEdgeCache, FlowNodeCache, hiddenByCollapse, type FlowNode } from '../flow';
 import type { Cursor } from '../live';
-import { NODE_TYPES } from './nodes';
+import { FAR_ZOOM, FarZoomContext, NODE_TYPES } from './nodes';
+
+const farZoom = (s: ReactFlowState) => s.transform[2] < FAR_ZOOM;
+// Literal props hoisted so each render passes the same references (see the handlers below).
+const PAN_BUTTONS = [1, 2];
+const MULTI_KEYS = ['Shift', 'Meta', 'Control'];
+const PRO_OPTIONS = { hideAttribution: true };
 
 export interface Pin { id: string; x: number; y: number; resolved: boolean; count: number }
 
@@ -31,7 +37,9 @@ export default function Canvas({ pins, cursors, onPin, onPointer, onViewport, in
   const revision = useStoreSelect((s) => s.revision);
   const rf = useReactFlow<FlowNode>();
   const cache = useRef(new FlowNodeCache());
-  const drag = useRef<{ session: DragSession; anchor: string; x0: number; y0: number } | null>(null);
+  const edgeCache = useRef(new FlowEdgeCache());
+  const far = useStore(farZoom);
+  const drag = useRef<{ session: DragSession; anchor: string; x0: number; y0: number; carries: boolean } | null>(null);
   const [nodes, setNodes] = useState<FlowNode[]>([]);
   const [edges, setEdges] = useState<Edge[]>([]);
   const focused = useRef<string | null>(null);
@@ -52,7 +60,7 @@ export default function Canvas({ pins, cursors, onPin, onPointer, onViewport, in
         return selected.has(n.id) || pos ? { ...n, selected: selected.has(n.id), ...(pos ? { position: pos } : {}) } : n;
       });
     });
-    setEdges(buildEdges(view.edges, view.nodes, hidden));
+    setEdges(edgeCache.current.build(view.edges, view.nodes, hidden)); // same array when no edge changed
   }, [revision, readOnly, store, statusLabel]);
 
   const onNodesChange = useCallback((changes: NodeChange<FlowNode>[]) => {
@@ -64,12 +72,15 @@ export default function Canvas({ pins, cursors, onPin, onPointer, onViewport, in
 
   const onNodeDragStart: OnNodeDrag<FlowNode> = useCallback((_e, node, dragged) => {
     if (readOnly) return;
-    drag.current = { session: new DragSession(store, dragged.map((n) => n.id)), anchor: node.id, x0: node.position.x, y0: node.position.y };
+    const session = new DragSession(store, dragged.map((n) => n.id));
+    drag.current = { session, anchor: node.id, x0: node.position.x, y0: node.position.y, carries: session.moving.length > dragged.length };
   }, [readOnly, store]);
 
   const onNodeDrag: OnNodeDrag<FlowNode> = useCallback((_e, node) => {
     const d = drag.current;
-    if (!d || node.id !== d.anchor) return;
+    // React Flow moves the dragged nodes itself; only carried nodes (subtree, section members) need a pass here, and
+    // a drag without any skips the per-frame copy of the whole node array (PT-11).
+    if (!d || !d.carries || node.id !== d.anchor) return;
     const pos = d.session.positions(node.position.x - d.x0, node.position.y - d.y0);
     // Carried nodes (subtree, section members) follow in transient state only.
     setNodes((ns) => ns.map((n) => {
@@ -164,25 +175,45 @@ export default function Canvas({ pins, cursors, onPin, onPointer, onViewport, in
   const moveEnd = useRef<ReturnType<typeof setTimeout> | null>(null);
   const defaultViewport = useMemo(() => initialViewport ?? undefined, [initialViewport]);
 
+  // Handlers passed to React Flow keep one identity: a new function on each render is written into React Flow's store,
+  // which runs every node, edge and handle selector again (PT-11: the canvas re-renders on every drag frame).
+  const latest = useRef({ onPointer, onViewport });
+  useEffect(() => { latest.current = { onPointer, onViewport }; });
+  const hasPointer = Boolean(onPointer);
+  const onPointerMove = useCallback((e: ReactPointerEvent) => {
+    const fn = latest.current.onPointer;
+    if (!fn) return;
+    const p = rf.screenToFlowPosition({ x: e.clientX, y: e.clientY });
+    fn(p.x, p.y);
+  }, [rf]);
+  const onMoveEnd: OnMove = useCallback((_, v) => {
+    if (!latest.current.onViewport) return;
+    if (moveEnd.current) clearTimeout(moveEnd.current);
+    moveEnd.current = setTimeout(() => latest.current.onViewport?.(v), 1000);
+  }, []);
+  const onNodeDoubleClick = useCallback((_: ReactMouseEvent, n: FlowNode) => ui.set({ panelNodeId: n.id, panelEdgeId: null }), [ui]);
+  const onNodeClick = useCallback((_: ReactMouseEvent, n: FlowNode) => { focused.current = n.id; }, []);
+  const onPaneClick = useCallback(() => ui.set({ panelNodeId: null, panelEdgeId: null }), [ui]);
+
   return (
-    <div className="jb-canvas" onKeyDown={onKeyDown}
-      onPointerMove={onPointer ? (e) => { const p = rf.screenToFlowPosition({ x: e.clientX, y: e.clientY }); onPointer(p.x, p.y); } : undefined}>
+    <FarZoomContext.Provider value={far}>
+    <div className="jb-canvas" onKeyDown={onKeyDown} onPointerMove={hasPointer ? onPointerMove : undefined}>
       <ReactFlow<FlowNode>
         {...CANVAS_PROPS}
         nodes={nodes} edges={edges} nodeTypes={NODE_TYPES}
         onNodesChange={onNodesChange}
         onNodeDragStart={onNodeDragStart} onNodeDrag={onNodeDrag} onNodeDragStop={onNodeDragStop}
         onConnect={onConnect} connectionMode={ConnectionMode.Loose}
-        onNodeDoubleClick={(_, n) => ui.set({ panelNodeId: n.id, panelEdgeId: null })}
-        onNodeClick={(_, n) => { focused.current = n.id; }}
+        onNodeDoubleClick={onNodeDoubleClick}
+        onNodeClick={onNodeClick}
         onEdgeClick={edgePanel}
-        onPaneClick={() => ui.set({ panelNodeId: null, panelEdgeId: null })}
+        onPaneClick={onPaneClick}
         nodesDraggable={!readOnly} nodesConnectable={!readOnly} elementsSelectable
-        selectionOnDrag={!readOnly} panOnDrag={readOnly ? true : [1, 2]} selectionKeyCode="Shift" multiSelectionKeyCode={['Shift', 'Meta', 'Control']}
+        selectionOnDrag={!readOnly} panOnDrag={readOnly ? true : PAN_BUTTONS} selectionKeyCode="Shift" multiSelectionKeyCode={MULTI_KEYS}
         deleteKeyCode={null} zoomOnDoubleClick={false}
         defaultViewport={defaultViewport} fitView={!initialViewport}
-        onMoveEnd={(_, v) => { if (!onViewport) return; if (moveEnd.current) clearTimeout(moveEnd.current); moveEnd.current = setTimeout(() => onViewport(v), 1000); }}
-        proOptions={{ hideAttribution: true }}
+        onMoveEnd={onMoveEnd}
+        proOptions={PRO_OPTIONS}
         aria-label="Board canvas. Tab to a card, arrow keys move between cards, Enter opens details, Alt and arrows move cards."
       >
         <Background gap={24} />
@@ -204,5 +235,6 @@ export default function Canvas({ pins, cursors, onPin, onPointer, onViewport, in
         </ViewportPortal>
       </ReactFlow>
     </div>
+    </FarZoomContext.Provider>
   );
 }

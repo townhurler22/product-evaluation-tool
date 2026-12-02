@@ -87,15 +87,22 @@ export function readLinks(v: unknown): { label: string; url: string }[] {
   return v.filter((l) => l && typeof l === 'object').map((l) => ({ label: str((l as Record<string, unknown>).label), url: str((l as Record<string, unknown>).url) }));
 }
 
+// Single-field readers for hot paths (hierarchy, canvas mapping, per-node selectors run on every store change over
+// every card): readDesignCard allocates a full view, which made each edit on a 2,000-card board slow (PT-11, PT-12).
+// They must agree with readDesignCard.
+export const designParentId = (d: Record<string, unknown>): string | null => (typeof d.parentId === 'string' && d.parentId ? d.parentId : null);
+export const designCollapsed = (d: Record<string, unknown>): boolean => bool(d.collapsed);
+export const designTitle = (d: Record<string, unknown>): string => str(d.title, 'Untitled');
+
 export function readDesignCard(d: Record<string, unknown>): DesignCardView {
   const fv = d.fieldValues && typeof d.fieldValues === 'object' && !Array.isArray(d.fieldValues) ? d.fieldValues as Record<string, unknown> : {};
   const cmp = d.comparison && typeof d.comparison === 'object' ? d.comparison as Record<string, unknown> : {};
   const cs = d.changeSummary && typeof d.changeSummary === 'object' ? d.changeSummary as Record<string, unknown> : {};
   const cv = d.currentVersion && typeof d.currentVersion === 'object' ? d.currentVersion as Record<string, unknown> : {};
   return {
-    title: str(d.title, 'Untitled'), description: str(d.description), area: str(d.area), versionTag: str(d.versionTag),
+    title: designTitle(d), description: str(d.description), area: str(d.area), versionTag: str(d.versionTag),
     owner: str(d.owner), team: str(d.team), excludeFromStats: bool(d.excludeFromStats), fieldValues: fv,
-    parentId: typeof d.parentId === 'string' && d.parentId ? d.parentId : null, collapsed: bool(d.collapsed),
+    parentId: designParentId(d), collapsed: designCollapsed(d),
     cardSize: d.cardSize === 'large' ? 'large' : 'normal',
     updatedAt: typeof d.updatedAt === 'string' ? d.updatedAt : null,
     reviewedAt: typeof d.reviewedAt === 'string' ? d.reviewedAt : null,
