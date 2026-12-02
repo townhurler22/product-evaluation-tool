@@ -90,7 +90,7 @@ the erasure ledger since the backup time (audit action `core.person.erase.comple
 | Date | Source | Rows | Re-erased | Elapsed | Result |
 |---|---|---|---|---|---|
 | 1 Dec 2026 | PGlite to PGlite (test) | test data | 1 | seconds | PASS (`tests/integration/restore-drill.test.ts`) |
-| | live, first real drill | | | | to be run by the lead |
+| 1 Dec 2026 | live database (session pooler, read-only) | 60 tables, 2,196 rows | 0 | 7.0 s (RTO 4 h) | PASS (row counts, zero drift, readyz, staff routes as an active user) |
 
 ## Realtime and email setup
 
