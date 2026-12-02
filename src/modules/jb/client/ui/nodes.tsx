@@ -1,8 +1,8 @@
 'use client';
 // Node components (JB-401, JB-501, JB-601 to JB-603, JB-305). Each reads ITS record and ITS transient
 // state through per-node selectors (D-14), so an edit or drag elsewhere does not re-render it.
-import { Handle, Position, type NodeProps } from '@xyflow/react';
-import { createContext, memo, useContext, type ReactNode } from 'react';
+import { Handle, Position, useStoreApi, type NodeProps, type ReactFlowState } from '@xyflow/react';
+import { createContext, memo, useContext, useLayoutEffect, type ReactNode } from 'react';
 import { designCollapsed, readDesignCard, readProductCard, readSection, readStats, readText } from '../../kinds';
 import { computeStats, freshness, insideSection, readThresholds, STATUS_FIELD_ID } from '../../derive';
 import { useBoard, useNodeRec, useReadOnly, useStoreSelect, useUi } from '../context';
@@ -24,31 +24,66 @@ const SIDES = [['top', Position.Top], ['right', Position.Right], ['bottom', Posi
 
 /**
  * Far zoom (level of detail, PT-10, PT-11): below FAR_ZOOM the canvas shows the whole of a large board at once, so
- * every card is mounted. A React Flow <Handle> subscribes to the canvas store, and 2,000 cards with live handles meant
- * thousands of selectors on every drag frame. Far out, cards draw static handle elements with the same classes and
- * data attributes, so React Flow measures the same handle bounds and connectors attach exactly as before. They are
- * not painted (`jb-handle-far`, visibility hidden): each handle is a transformed element and so its own paint chunk,
- * and 8,000 of them made the browser's layer assignment take about 25 ms per drag frame. Starting a
- * new connector needs live handles, which come back as soon as the view is zoomed in past FAR_ZOOM (cards are then
- * about 70 px wide). The flag is one context value set by the canvas, so crossing the threshold re-renders cards once.
+ * every card is mounted. A React Flow <Handle> subscribes to the canvas store, is measured with its own layout read,
+ * and as a transformed element is its own paint chunk; with 2,000 cards that cost more than a frame on every drag
+ * move and hundreds of milliseconds on open. Far out, cards have no handles: connectors are drawn by FarEdges from
+ * the card rectangles, and starting a new connector needs zooming in past FAR_ZOOM (cards are then about 70 px
+ * wide). When live handles mount on a card React Flow measured without them, it is measured again (batched), so
+ * React Flow's connectors attach to them. The flag is one context value, so crossing the threshold re-renders cards once.
  */
 export const FAR_ZOOM = 0.3;
 export const FarZoomContext = createContext(false);
 
+/** Cards measured without handles, re-measured together in the next frame once their live handles exist. */
+const remeasure = new Set<string>();
+const HANDLE_KINDS = new Set(['design-card', 'product-card']);
+
+/**
+ * Cards that stay unmounted when zooming in (off screen) keep the handle-less measurement from far zoom, and React
+ * Flow would not draw their connectors to cards on screen. They get handle bounds derived from their size, where
+ * React Flow's handle styles put them (side mid-points); a card is measured exactly once it mounts again.
+ */
+function deriveHandleBounds(nodeLookup: ReactFlowState['nodeLookup']) {
+  for (const n of nodeLookup.values()) {
+    const hb = n.internals.handleBounds;
+    if (!hb || hb.source?.length || !HANDLE_KINDS.has(n.type ?? '') || !n.measured.width || !n.measured.height) continue;
+    const w = n.measured.width, h = n.measured.height, z = n.connectable === false ? 5 : 10; // .jb-handle-hidden / .jb-handle
+    const at = { top: [w / 2, 0], right: [w, h / 2], bottom: [w / 2, h], left: [0, h / 2] } as const;
+    n.internals.handleBounds = {
+      target: null,
+      source: SIDES.map(([side, pos]) => ({ id: handleId(side), type: 'source' as const, nodeId: n.id, position: pos, x: at[side][0] - z / 2, y: at[side][1] - z / 2, width: z, height: z })),
+    };
+  }
+}
+function useMeasureHandles(id: string, live: boolean) {
+  const api = useStoreApi();
+  useLayoutEffect(() => {
+    if (!live) return;
+    const n = api.getState().nodeLookup.get(id);
+    if (!n?.internals.handleBounds || n.internals.handleBounds.source?.length) return; // unmeasured (React Flow will) or fine
+    if (!remeasure.size) {
+      requestAnimationFrame(() => {
+        const { domNode, updateNodeInternals, nodeLookup } = api.getState();
+        deriveHandleBounds(nodeLookup);
+        const updates = new Map<string, { id: string; nodeElement: HTMLDivElement; force: boolean }>();
+        for (const nid of remeasure) {
+          const el = domNode?.querySelector<HTMLDivElement>(`.react-flow__node[data-id="${CSS.escape(nid)}"]`);
+          if (el) updates.set(nid, { id: nid, nodeElement: el, force: true });
+        }
+        remeasure.clear();
+        if (updates.size) updateNodeInternals(updates);
+      });
+    }
+    remeasure.add(id);
+  }, [api, id, live]);
+}
+
 function Handles({ id, show }: { id: string; show: boolean }) {
   const far = useContext(FarZoomContext);
-  const className = show ? 'jb-handle' : 'jb-handle-hidden';
-  if (far) {
-    return (
-      <>
-        {SIDES.map(([side, pos]) => (
-          <div key={side} data-handleid={handleId(side)} data-nodeid={id} data-handlepos={pos} data-id={`${id}-${handleId(side)}-source`}
-            className={`react-flow__handle react-flow__handle-${pos} nodrag nopan source ${className} jb-handle-far`} />
-        ))}
-      </>
-    );
-  }
+  useMeasureHandles(id, !far);
+  if (far) return null;
   // One handle per side; the canvas uses loose connection mode, so a connector can start or end on any of them.
+  const className = show ? 'jb-handle' : 'jb-handle-hidden';
   return <>{SIDES.map(([side, pos]) => <Handle key={side} id={handleId(side)} type="source" position={pos} isConnectable={show} className={className} />)}</>;
 }
 

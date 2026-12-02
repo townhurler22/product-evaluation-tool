@@ -2,11 +2,11 @@
 // The board canvas (JB-201 to JB-205, JB-701, NFR-04) on React Flow (@xyflow/react).
 // Drag positions live in React Flow's own state; the store sees one batch on drag stop (PERF-22, D-16).
 import {
-  Background, ConnectionMode, Controls, MiniMap, ReactFlow, ViewportPortal, applyNodeChanges, useReactFlow, useStore,
+  Background, ConnectionMode, Controls, MiniMap, ReactFlow, ViewportPortal, applyNodeChanges, getViewportForBounds, useReactFlow, useStore,
   type Connection, type Edge, type NodeChange, type OnNodeDrag, type OnMove, type ReactFlowState,
 } from '@xyflow/react';
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
-import { STATUS_FIELD_ID } from '../../derive';
+import { nodeSize, STATUS_FIELD_ID } from '../../derive';
 import { childrenOf, connect, deleteNodes, DragSession, duplicate, nearestInDirection, nodeLabel, nudge } from '../actions';
 import { useBoard, useReadOnly, useStoreSelect, useUi } from '../context';
 import { CANVAS_PROPS, FlowEdgeCache, FlowNodeCache, hiddenByCollapse, type FlowNode } from '../flow';
@@ -17,6 +17,17 @@ import { FAR_ZOOM, FarZoomContext, NODE_TYPES } from './nodes';
 // Far until a queued fit-to-board has run: a large board opens fitted far out, and starting near would mount every
 // card with live handles, every connector and the minimap only to replace them all once the fit lands (PT-10).
 const farZoom = (s: ReactFlowState) => s.fitViewQueued || s.transform[2] < FAR_ZOOM;
+const paneSize = (s: ReactFlowState) => (s.width && s.height ? `${s.width}x${s.height}` : '');
+
+/**
+ * Opening a large board (PT-10): mounting, styling and measuring 2,000 cards is several hundred milliseconds of
+ * main-thread work in one go, before any card shows. Above PROGRESSIVE_MIN cards the canvas is positioned first
+ * (fitted from the stored sizes, as React Flow's fitView would with its default padding) and the cards are handed
+ * to React Flow in slices, one per frame, sized to keep each frame's work near SLICE_BUDGET_MS. Smaller boards are
+ * rendered at once and fitted by React Flow as before.
+ */
+const PROGRESSIVE_MIN = 300;
+const SLICE_BUDGET_MS = 30;
 // Literal props hoisted so each render passes the same references (see the handlers below).
 const PAN_BUTTONS = [1, 2];
 const MULTI_KEYS = ['Shift', 'Meta', 'Control'];
@@ -43,7 +54,13 @@ export default function Canvas({ pins, cursors, onPin, onPointer, onViewport, in
   const cache = useRef(new FlowNodeCache());
   const edgeCache = useRef(new FlowEdgeCache());
   const lastBuilt = useRef(new Map<string, FlowNode>());
-  const far = useStore(farZoom);
+  const storeFar = useStore(farZoom);
+  const pane = useStore(paneSize);
+  // Progressive first render (see PROGRESSIVE_MIN): null = everything; a number = cards handed to React Flow so far.
+  const [progressiveStart] = useState(() => store.view.nodes.size > PROGRESSIVE_MIN);
+  const [limit, setLimit] = useState<number | null>(() => (progressiveStart ? 0 : null));
+  const progressive = limit !== null;
+  const far = storeFar || (progressive && limit === 0);
   const drag = useRef<{ session: DragSession; anchor: string; x0: number; y0: number; carries: boolean } | null>(null);
   const [nodes, setNodes] = useState<FlowNode[]>([]);
   const [edges, setEdges] = useState<Edge[]>([]);
@@ -77,6 +94,39 @@ export default function Canvas({ pins, cursors, onPin, onPointer, onViewport, in
     lastBuilt.current = new Map(built.map((n) => [n.id, n]));
     setEdges(edgeCache.current.build(view.edges, view.nodes, hidden)); // same array when no edge changed
   }, [revision, readOnly, store, statusLabel]);
+
+  // Position the view before the first slice: the saved viewport, else a fit of the stored card sizes.
+  const slice = useRef({ size: 150, last: 0, positioned: false });
+  useEffect(() => {
+    const sl = slice.current;
+    if (!progressive || sl.positioned || !pane) return;
+    sl.positioned = true;
+    if (!initialViewport) {
+      const [w, h] = pane.split('x').map(Number);
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const n of store.view.nodes.values()) {
+        const sz = nodeSize(n);
+        x0 = Math.min(x0, n.x); y0 = Math.min(y0, n.y); x1 = Math.max(x1, n.x + sz.w); y1 = Math.max(y1, n.y + sz.h);
+      }
+      void rf.setViewport(getViewportForBounds({ x: x0, y: y0, width: x1 - x0, height: y1 - y0 }, w, h, CANVAS_PROPS.minZoom, CANVAS_PROPS.maxZoom, 0.1));
+    }
+    const raf = requestAnimationFrame((t) => { sl.last = t; setLimit(sl.size); });
+    return () => cancelAnimationFrame(raf);
+  }, [progressive, pane, initialViewport, rf, store]);
+  // Then one slice per frame, sized from how long the previous frame took, until every card is handed over.
+  const total = nodes.length;
+  useEffect(() => {
+    if (!progressive || !limit) return;
+    const raf = requestAnimationFrame((t) => {
+      const sl = slice.current;
+      const took = t - sl.last;
+      sl.size = Math.max(25, Math.round(sl.size * (took > SLICE_BUDGET_MS * 1.5 ? 0.6 : took < SLICE_BUDGET_MS ? 1.4 : 1)));
+      sl.last = t;
+      setLimit((l) => (l === null || l + sl.size >= total ? null : l + sl.size));
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [progressive, limit, total]);
+  const shownNodes = useMemo(() => (limit === null ? nodes : nodes.slice(0, limit)), [nodes, limit]);
 
   const onNodesChange = useCallback((changes: NodeChange<FlowNode>[]) => {
     setNodes((ns) => applyNodeChanges(changes, ns));
@@ -215,7 +265,7 @@ export default function Canvas({ pins, cursors, onPin, onPointer, onViewport, in
     <div className={`jb-canvas ${far ? 'jb-far' : ''}`} onKeyDown={onKeyDown} onPointerMove={hasPointer ? onPointerMove : undefined}>
       <ReactFlow<FlowNode>
         {...CANVAS_PROPS}
-        nodes={nodes} edges={far ? NO_EDGES : edges} nodeTypes={NODE_TYPES}
+        nodes={shownNodes} edges={far ? NO_EDGES : edges} nodeTypes={NODE_TYPES}
         onNodesChange={onNodesChange}
         onNodeDragStart={onNodeDragStart} onNodeDrag={onNodeDrag} onNodeDragStop={onNodeDragStop}
         onConnect={onConnect} connectionMode={ConnectionMode.Loose}
@@ -226,7 +276,7 @@ export default function Canvas({ pins, cursors, onPin, onPointer, onViewport, in
         nodesDraggable={!readOnly} nodesConnectable={!readOnly} elementsSelectable
         selectionOnDrag={!readOnly} panOnDrag={readOnly ? true : PAN_BUTTONS} selectionKeyCode="Shift" multiSelectionKeyCode={MULTI_KEYS}
         deleteKeyCode={null} zoomOnDoubleClick={false}
-        defaultViewport={defaultViewport} fitView={!initialViewport}
+        defaultViewport={defaultViewport} fitView={!initialViewport && !progressiveStart}
         onMoveEnd={onMoveEnd}
         proOptions={PRO_OPTIONS}
         aria-label="Board canvas. Tab to a card, arrow keys move between cards, Enter opens details, Alt and arrows move cards."

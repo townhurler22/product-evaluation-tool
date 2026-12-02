@@ -92,8 +92,6 @@
 .jb-comment-badge { position: absolute; top: -10px; right: -10px; min-width: 22px; height: 22px; border-radius: 11px; background: var(--accent); color: var(--bg); font-size: 0.75rem; display: grid; place-items: center; }
 .jb-handle { width: 10px !important; height: 10px !important; background: var(--accent) !important; }
 .jb-handle-hidden { opacity: 0; pointer-events: none; width: 1px !important; height: 1px !important; }
-/* Far-zoom static handles: measured by React Flow (layout only), never painted (nodes.tsx, FAR_ZOOM). */
-.jb-handle-far { visibility: hidden; pointer-events: none; }
 /* Far-zoom connectors (FarEdges.tsx): one svg under the cards, styled like React Flow's default and hierarchy edges. */
 .jb-far-edges { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
 .jb-far-edge { fill: none; stroke: var(--xy-edge-stroke, var(--xy-edge-stroke-default)); stroke-width: var(--xy-edge-stroke-width, var(--xy-edge-stroke-width-default)); }

@@ -4,7 +4,8 @@
 // an edge position computed on every canvas update) per connector: with 2,000 connectors that cost more than the
 // whole frame budget on each drag frame. Far out, connectors are drawn here instead: one <svg> under the cards,
 // one <path> per connector, laid out once and afterwards updated only for connectors whose cards moved or resized.
-// Paths use React Flow's own path helpers and handle bounds, so they match what React Flow draws when zoomed in.
+// Paths use React Flow's own path helpers from the mid-points of the card sides (where the handles sit), so they
+// match what React Flow draws when zoomed in.
 // Labels are left out (they would be under 4 px) and connectors cannot be clicked here; zooming in past FAR_ZOOM
 // hands them back to React Flow.
 import { getBezierPath, getSmoothStepPath, Position, useStore, useStoreApi, type Edge, type InternalNode, type ReactFlowState } from '@xyflow/react';
@@ -12,43 +13,35 @@ import { useLayoutEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import type { FlowNode } from '../flow';
 
-type Bounds = NonNullable<InternalNode<FlowNode>['internals']['handleBounds']>;
-type HandleBox = NonNullable<Bounds['source']>[number];
+const SIDE_POS: Record<string, Position> = { top: Position.Top, right: Position.Right, bottom: Position.Bottom, left: Position.Left };
+/** The side a canvas handle id names (`s-top`), else React Flow's default: the first handle, which is top. */
+const sideOf = (handle: string | null | undefined) => SIDE_POS[handle?.replace(/^[st]-/, '') ?? ''] ?? Position.Top;
 
-/** Same pick as React Flow (loose mode): by id among the node's handles, else the first. */
-function pick(list: HandleBox[], id: string | null | undefined): HandleBox | undefined {
-  return id ? list.find((h) => h.id === id) : list[0];
-}
-
-function handlePoint(n: InternalNode<FlowNode>, h: HandleBox | undefined, fallback: Position) {
-  const { x: ax, y: ay } = n.internals.positionAbsolute;
-  const pos = (h?.position as Position | undefined) ?? fallback;
-  const x = ax + (h?.x ?? 0), y = ay + (h?.y ?? 0);
-  const w = h?.width ?? n.measured.width ?? 0, hh = h?.height ?? n.measured.height ?? 0;
+/** Mid-point of a card side: where the handle on that side sits (cards have no handles at far zoom). */
+function anchor(n: InternalNode<FlowNode>, pos: Position) {
+  const { x, y } = n.internals.positionAbsolute;
+  const w = n.measured.width ?? 0, h = n.measured.height ?? 0;
   switch (pos) {
-    case Position.Top: return { x: x + w / 2, y, pos };
-    case Position.Bottom: return { x: x + w / 2, y: y + hh, pos };
-    case Position.Left: return { x, y: y + hh / 2, pos };
-    default: return { x: x + w, y: y + hh / 2, pos };
+    case Position.Top: return { x: x + w / 2, y };
+    case Position.Bottom: return { x: x + w / 2, y: y + h };
+    case Position.Left: return { x, y: y + h / 2 };
+    default: return { x: x + w, y: y + h / 2 };
   }
 }
 
-/** The SVG path for one edge, or null while either end is unmeasured (React Flow does not draw those either). */
+/** The SVG path for one edge, or null while either card is unmeasured (React Flow does not draw those either). */
 export function farEdgePath(e: Edge, lookup: Map<string, InternalNode<FlowNode>>): string | null {
   const s = lookup.get(e.source), t = lookup.get(e.target);
-  if (!s?.internals.handleBounds || !t?.internals.handleBounds) return null;
-  const sb = s.internals.handleBounds, tb = t.internals.handleBounds;
-  const sh = pick(sb.source ?? [], e.sourceHandle);
-  const th = pick([...(tb.target ?? []), ...(tb.source ?? [])], e.targetHandle);
-  if (!sh || !th) return null;
-  const a = handlePoint(s, sh, Position.Bottom), b = handlePoint(t, th, Position.Top);
-  const p = { sourceX: a.x, sourceY: a.y, sourcePosition: a.pos, targetX: b.x, targetY: b.y, targetPosition: b.pos };
+  if (!s?.measured.width || !t?.measured.width) return null;
+  const sp = sideOf(e.sourceHandle), tp = sideOf(e.targetHandle);
+  const a = anchor(s, sp), b = anchor(t, tp);
+  const p = { sourceX: a.x, sourceY: a.y, sourcePosition: sp, targetX: b.x, targetY: b.y, targetPosition: tp };
   return (e.type === 'smoothstep' ? getSmoothStepPath(p) : getBezierPath(p))[0];
 }
 
 const labelLayer = (s: ReactFlowState) => s.domNode?.querySelector('.react-flow__edgelabel-renderer') ?? null;
 
-interface Seen { x: number; y: number; w: number | undefined; h: number | undefined; hb: unknown }
+interface Seen { x: number; y: number; w: number | undefined; h: number | undefined }
 
 export default function FarEdges({ edges }: { edges: Edge[] }) {
   const api = useStoreApi<FlowNode>();
@@ -69,7 +62,7 @@ export default function FarEdges({ edges }: { edges: Edge[] }) {
       const d = farEdgePath(e, lookup);
       if (d) el.setAttribute('d', d); else el.removeAttribute('d');
     };
-    const snapshot = (n: InternalNode<FlowNode>): Seen => ({ x: n.internals.positionAbsolute.x, y: n.internals.positionAbsolute.y, w: n.measured.width, h: n.measured.height, hb: n.internals.handleBounds });
+    const snapshot = (n: InternalNode<FlowNode>): Seen => ({ x: n.internals.positionAbsolute.x, y: n.internals.positionAbsolute.y, w: n.measured.width, h: n.measured.height });
     const all = (s: ReactFlowState<FlowNode>) => {
       seen.current = new Map();
       for (const [id, n] of s.nodeLookup) seen.current.set(id, snapshot(n));
@@ -81,7 +74,7 @@ export default function FarEdges({ edges }: { edges: Edge[] }) {
       const dirty = new Set<Edge>();
       for (const [id, n] of s.nodeLookup) {
         const p = seen.current.get(id);
-        if (p && p.x === n.internals.positionAbsolute.x && p.y === n.internals.positionAbsolute.y && p.w === n.measured.width && p.h === n.measured.height && p.hb === n.internals.handleBounds) continue;
+        if (p && p.x === n.internals.positionAbsolute.x && p.y === n.internals.positionAbsolute.y && p.w === n.measured.width && p.h === n.measured.height) continue;
         seen.current.set(id, snapshot(n));
         for (const e of byNode.get(id) ?? []) dirty.add(e);
       }
