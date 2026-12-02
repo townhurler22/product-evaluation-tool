@@ -21,6 +21,8 @@
     "restore:drill": "tsx scripts/restore-drill.ts",
     "load:test": "tsx scripts/load-test.ts",
     "perf:browser": "tsx scripts/perf-browser.ts",
+    "build:pglite": "tsx scripts/pglite-prod.ts build",
+    "start:pglite": "tsx scripts/pglite-prod.ts start",
     "e2e": "playwright test"
   },
   "dependencies": {

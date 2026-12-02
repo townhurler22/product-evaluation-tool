@@ -26,7 +26,9 @@ function createPoolDialect(): Dialect {
 
 export function getDb(): Kysely<DB> {
   if (!db && process.env.DATABASE_URL === 'pglite:memory') {
-    if (process.env.NODE_ENV === 'production') throw new Error('pglite:memory is for local development only');
+    // A production build may use it only when started by `pnpm start:pglite` on this machine (client perf checks), never on a host.
+    const localProdBuild = process.env.PET_LOCAL_PGLITE === '1' && !process.env.VERCEL;
+    if (process.env.NODE_ENV === 'production' && !localProdBuild) throw new Error('pglite:memory is for local development only');
     // One in-memory database per dev server process, shared by every route bundle.
     const g = globalThis as { __petDevDb?: Kysely<DB> };
     g.__petDevDb ??= new Kysely<DB>({ dialect: countingDialect(devPgliteDialect()) });
