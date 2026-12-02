@@ -108,6 +108,13 @@ export default function IdeasTable(p: Props) {
     if (s.has(id)) s.delete(id); else s.add(id);
     p.onSelected(s);
   };
+  // Row callbacks keep one identity for the table's lifetime and read the latest props through a ref, so memoised
+  // rows skip re-rendering while the table re-renders on every scroll frame (PT-04, PERF-11).
+  const latest = useRef({ toggle, onOpen: p.onOpen });
+  useLayoutEffect(() => { latest.current = { toggle, onOpen: p.onOpen }; });
+  const onRowToggle = useCallback((id: string) => latest.current.toggle(id), []);
+  const onRowOpen = useCallback((id: string) => latest.current.onOpen(id), []);
+  const onRowActivate = useCallback((r: number, c: number) => setActive({ r, c }), []);
   const allLoadedSelected = ids.length > 0 && ids.every((id) => p.selected.has(id));
   const moreThanLoaded = p.total > ids.length;
 
@@ -206,8 +213,8 @@ export default function IdeasTable(p: Props) {
             {items.map((it) => (
               <Row key={ids[it.index]} id={ids[it.index]} index={it.index} top={it.start} cols={cols} widths={widths}
                 lookups={lookups} view={p.view} selected={p.selected.has(ids[it.index])} open={p.openId === ids[it.index]}
-                activeCol={active?.r === it.index ? active.c : -1} onToggle={toggle} onOpen={p.onOpen}
-                onActivate={(c) => setActive({ r: it.index, c })} />
+                activeCol={active?.r === it.index ? active.c : -1} onToggle={onRowToggle} onOpen={onRowOpen}
+                onActivate={onRowActivate} />
             ))}
           </div>
           {p.list.isFetchingNextPage && <p className="p-2 text-xs text-[var(--muted)]">Loading more…</p>}
@@ -229,7 +236,7 @@ export default function IdeasTable(p: Props) {
 /** One row, memoised by id and its cached version (PERF-11). */
 const Row = memo(function Row({ id, index, top, cols, widths, lookups, view, selected, open, activeCol, onToggle, onOpen, onActivate }: {
   id: string; index: number; top: number; cols: string[]; widths: number[]; lookups?: Lookups; view: View; selected: boolean; open: boolean;
-  activeCol: number; onToggle: (id: string) => void; onOpen: (id: string) => void; onActivate: (c: number) => void;
+  activeCol: number; onToggle: (id: string) => void; onOpen: (id: string) => void; onActivate: (r: number, c: number) => void;
 }) {
   const row = useRow(id);
   if (!row) return null;
@@ -237,13 +244,13 @@ const Row = memo(function Row({ id, index, top, cols, widths, lookups, view, sel
     <div role="row" aria-rowindex={index + 2} aria-selected={selected}
       className={`absolute left-0 flex w-full border-b border-[var(--border)] ${open ? 'bg-[var(--hover)]' : selected ? 'bg-[var(--panel)]' : ''}`}
       style={{ top, height: ROW_HEIGHT }}>
-      <div role="gridcell" data-cell={`${index}:0`} tabIndex={activeCol === 0 ? 0 : -1} onFocus={() => onActivate(0)}
+      <div role="gridcell" data-cell={`${index}:0`} tabIndex={activeCol === 0 ? 0 : -1} onFocus={() => onActivate(index, 0)}
         className="flex w-11 shrink-0 items-center justify-center">
         <input type="checkbox" tabIndex={-1} className="h-4 w-4" aria-label={`Select #${row.number} ${row.title}`} checked={selected} onChange={() => onToggle(id)} />
       </div>
       {cols.map((col, i) => (
         <div key={col} role="gridcell" data-cell={`${index}:${i + 1}`} tabIndex={activeCol === i + 1 ? 0 : -1}
-          onFocus={() => onActivate(i + 1)}
+          onFocus={() => onActivate(index, i + 1)}
           onClick={col === 'title' ? () => onOpen(id) : undefined}
           className={`flex shrink-0 items-center overflow-hidden px-2 ${col === 'title' ? 'cursor-pointer' : ''}`} style={{ width: widths[i] }}>
           <Cell row={row} col={col} lookups={lookups} view={view} />

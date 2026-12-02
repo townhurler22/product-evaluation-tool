@@ -103,11 +103,25 @@ export function Markdown({ text }: { text: string | null }) {
   );
 }
 
+// Formatters are built once and reused: `new Intl.*Format` and `toLocale*String(locale, options)` build a formatter on
+// every call (about 0.1 to 1 ms each), which made scrolling the ideas table slow (PT-04).
+const moneyFormats = new Map<string, Intl.NumberFormat | null>();
+function moneyFormat(currency: string): Intl.NumberFormat | null {
+  if (!moneyFormats.has(currency)) {
+    let f: Intl.NumberFormat | null = null;
+    try { f = new Intl.NumberFormat('en-GB', { style: 'currency', currency, maximumFractionDigits: 0 }); } catch { f = null; }
+    moneyFormats.set(currency, f);
+  }
+  return moneyFormats.get(currency)!;
+}
+const wholeNumber = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 0 });
+
 export const money = (amount: string, currency: string) => {
   const n = Number(amount);
   if (!n) return '–'; // FH-221: no ARR
-  try { return new Intl.NumberFormat('en-GB', { style: 'currency', currency, maximumFractionDigits: 0 }).format(n); }
-  catch { return `${Math.round(n).toLocaleString('en-GB')} ${currency}`; }
+  const f = moneyFormat(currency);
+  return f ? f.format(n) : `${wholeNumber.format(Math.round(n))} ${currency}`;
 };
 
-export const shortDate = (iso: string | null) => (iso ? new Date(iso.length === 10 ? `${iso}T00:00:00Z` : iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '');
+const shortDateFormat = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+export const shortDate = (iso: string | null) => (iso ? shortDateFormat.format(new Date(iso.length === 10 ? `${iso}T00:00:00Z` : iso)) : '');

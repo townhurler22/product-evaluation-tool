@@ -1,6 +1,6 @@
 // Normalised idea row cache (§4.3: pages hold ids, rows hold data). Each table row subscribes to its own entry,
 // so an edit re-renders one row, not the table (PERF-04, D-08). Pure enough to unit test without a DOM.
-import { useSyncExternalStore } from 'react';
+import { useCallback, useSyncExternalStore } from 'react';
 import type { IdeaRow } from '@/modules/fh/rows';
 
 type Listener = () => void;
@@ -61,5 +61,7 @@ export class RowStore {
 export const rowStore = new RowStore();
 
 export function useRow(id: string): IdeaRow | undefined {
-  return useSyncExternalStore((l) => rowStore.subscribe(id, l), () => rowStore.get(id), () => rowStore.get(id));
+  // A stable subscribe function: an inline one would unsubscribe and resubscribe on every render.
+  const subscribe = useCallback((l: Listener) => rowStore.subscribe(id, l), [id]);
+  return useSyncExternalStore(subscribe, () => rowStore.get(id), () => rowStore.get(id));
 }
