@@ -237,16 +237,18 @@ function Board({ boardId, loaded, deepNodeId }: { boardId: string; loaded: Loade
             onPresent={() => { setPresent(true); setSide(null); ui.set({ panelNodeId: null }); requestAnimationFrame(() => void rf.fitView()); }}
             onExport={() => void exportBoard()} centre={centre} />
         )}
-        {!present && (banner || notice || memoryOnly) && (
-          <div className="jb-banners">
-            {banner && <p role="status" className="jb-banner">{banner}{status.kind === 'locked' && <button type="button" onClick={() => window.location.reload()}>Reload</button>}
-              {status.kind === 'rights-lost' && <button type="button" onClick={() => { store.discardOutbox(); setStatus({ kind: 'saved' }); }}>Discard my changes</button>}</p>}
-            {notice && <p role="status" className="jb-banner">{notice} <button type="button" onClick={() => setNotice(null)}>Dismiss</button></p>}
-            {memoryOnly && <p className="jb-banner">Changes are not kept offline in this window.</p>}
-          </div>
-        )}
         {present && <button type="button" className="jb-exit-present" onClick={() => setPresent(false)}>Exit presentation</button>}
         <div className="jb-body">
+          {/* Banners overlay the top of the board rather than pushing it down: "Saving…" shows on every save, and
+              resizing the canvas each time re-laid out and re-culled the cards along its edge (PT-12). */}
+          {!present && (banner || notice || memoryOnly) && (
+            <div className="jb-banners">
+              {banner && <p role="status" className="jb-banner">{banner}{status.kind === 'locked' && <button type="button" onClick={() => window.location.reload()}>Reload</button>}
+                {status.kind === 'rights-lost' && <button type="button" onClick={() => { store.discardOutbox(); setStatus({ kind: 'saved' }); }}>Discard my changes</button>}</p>}
+              {notice && <p role="status" className="jb-banner">{notice} <button type="button" onClick={() => setNotice(null)}>Dismiss</button></p>}
+              {memoryOnly && <p className="jb-banner">Changes are not kept offline in this window.</p>}
+            </div>
+          )}
           <Canvas pins={present ? [] : pins} cursors={present ? [] : cursors} onPin={() => setSide('comments')}
             onPointer={(x, y) => liveRef.current?.sendCursor(x, y)}
             onViewport={meta.rights.canEdit ? (v) => void fetch(`/api/jb/boards/${boardId}/viewport`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(v) }) : undefined}
