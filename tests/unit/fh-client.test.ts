@@ -8,7 +8,7 @@ import type { IdeaRow } from '@/modules/fh/rows';
 import { insertCreated, keys, removeFromLists, type IdsPage } from '@/app/fh/_lib/data';
 import { RowStore, rowStore } from '@/app/fh/_lib/rows';
 import { chunk, pruneSelection, runChunks, selectionScope } from '@/app/fh/_lib/selection';
-import { domRowsFor, OVERSCAN, ROW_HEIGHT, ROW_SLOTS } from '@/app/fh/_lib/table-config';
+import { domRowsFor, OVERSCAN, ROW_HEIGHT } from '@/app/fh/_lib/table-config';
 import { BULK_CHUNK } from '@/modules/fh/domain';
 
 const row = (id: string, version = 1, extra: Partial<IdeaRow> = {}): IdeaRow => ({
@@ -78,7 +78,6 @@ describe('D-08: the table is virtualised with one shared editor', () => {
     expect(domRowsFor(1440)).toBeLessThanOrEqual(100);
     expect(ROW_HEIGHT * 60).toBeGreaterThanOrEqual(1080);
     expect(OVERSCAN).toBeLessThanOrEqual(20);
-    expect(domRowsFor(2160)).toBeLessThan(ROW_SLOTS); // slot keys stay unique within the rendered window
   });
 
   it('renders no option list per cell: editors and option lists live only in the shared editor', () => {

@@ -14,7 +14,7 @@ import { keys } from '../_lib/data';
 import { nextSort, widthOf, type Layout } from '../_lib/layout';
 import { rowStore, useRow } from '../_lib/rows';
 import { fmtCount } from '../_lib/selection';
-import { COL_OVERSCAN, OVERSCAN, ROW_HEIGHT, ROW_SLOTS } from '../_lib/table-config';
+import { COL_OVERSCAN, OVERSCAN, ROW_HEIGHT } from '../_lib/table-config';
 import type { ListQuery, Filters } from './ideas-workspace';
 import { Cell } from './cells';
 import CellEditor from './cell-editor';
@@ -61,6 +61,11 @@ export default function IdeasTable(p: Props) {
   }, [measureCols]);
   const v = useVirtualizer({ count: ids.length, getScrollElement: () => scrollRef.current, estimateSize: () => ROW_HEIGHT, overscan: OVERSCAN });
   const items = v.getVirtualItems();
+  // Row recycling (PT-04): the rendered rows are a contiguous window of fixed size, so `index % size` gives each a
+  // slot, and the row scrolling in takes the slot of the row scrolling out. Rows are keyed and ordered by slot, so
+  // React updates a row's cells in place, with no DOM moves, instead of removing one row and creating another.
+  const slots = items.length;
+  const slotted = useMemo(() => [...items].sort((a, b) => (a.index % slots) - (b.index % slots)), [items, slots]);
 
   // Scrolling near the end of loaded rows fetches the next page in the background (PERF-11).
   const lastIndex = items[items.length - 1]?.index ?? 0;
@@ -78,7 +83,7 @@ export default function IdeasTable(p: Props) {
 
   const focusActive = useCallback(() => {
     if (!active) return;
-    const el = gridRef.current?.querySelector<HTMLElement>(`[data-cell="${active.r}:${active.c}"]`);
+    const el = gridRef.current?.querySelector<HTMLElement>(cellSelector(active.r, active.c));
     el?.focus({ preventScroll: false });
   }, [active]);
   useLayoutEffect(() => { if (active && !editing) { if (active.r >= 0) v.scrollToIndex(active.r); requestAnimationFrame(focusActive); } }, [active, editing, focusActive, v]);
@@ -148,15 +153,16 @@ export default function IdeasTable(p: Props) {
   const allLoadedSelected = ids.length > 0 && ids.every((id) => p.selected.has(id));
   const moreThanLoaded = p.total > ids.length;
 
-  const setWidth = (col: string, w: number) => p.onLayout({ ...layout, widths: { ...layout.widths, [col]: Math.max(MIN_COLUMN_WIDTH, Math.round(w)) } });
+  const { onLayout, onSelected, filters } = p;
+  const setWidth = useCallback((col: string, w: number) => onLayout({ ...layout, widths: { ...layout.widths, [col]: Math.max(MIN_COLUMN_WIDTH, Math.round(w)) } }), [layout, onLayout]);
 
-  function startResize(e: React.PointerEvent, col: string) {
+  const startResize = useCallback((e: React.PointerEvent, col: string) => {
     e.preventDefault(); e.stopPropagation();
     const start = e.clientX, w0 = widthOf(layout, col);
     const onMove = (ev: PointerEvent) => setWidth(col, w0 + ev.clientX - start);
     const onUp = () => { window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp); };
     window.addEventListener('pointermove', onMove); window.addEventListener('pointerup', onUp);
-  }
+  }, [layout, setWidth]);
 
   const visibleCount = cols.length, allCount = COLUMNS.length;
   const exportAll = async () => {
@@ -164,6 +170,46 @@ export default function IdeasTable(p: Props) {
     try { const n = await downloadExport({ viewSpec: p.spec, columns: cols }); setMessage({ text: `Exported ${fmtCount(n)} ideas.` }); }
     catch (e) { setMessage({ text: (e as Error).message }); }
   };
+
+  // The header re-renders only when its inputs change, not on every scroll frame (the table itself re-renders on
+  // each virtualizer update, PT-04).
+  const header = useMemo(() => (
+      <div role="row" aria-rowindex={1} data-row={-1} className="sticky top-0 z-10 flex border-b border-[var(--border)] bg-[var(--bg)] font-semibold">
+        <div role="columnheader" className="flex w-11 shrink-0 items-center justify-center" data-col={0} tabIndex={!active || (active.r === -1 && active.c === 0) ? 0 : -1}
+          onFocus={() => setActive({ r: -1, c: 0 })}>
+          <input type="checkbox" aria-label="Select all loaded ideas" className="h-4 w-4" checked={allLoadedSelected}
+            onChange={() => onSelected(allLoadedSelected ? new Set() : new Set(ids))} />
+        </div>
+        {cols.map((col, i) => {
+          const def = COLUMN_BY_ID[col];
+          const sorted = layout.sort?.column === col ? layout.sort.dir : null;
+          const filtered = (filters[col]?.length ?? 0) > 0;
+          return (
+            <div key={col} role="columnheader" aria-sort={sorted === 'asc' ? 'ascending' : sorted === 'desc' ? 'descending' : 'none'}
+              data-col={i + 1} tabIndex={active?.r === -1 && active.c === i + 1 ? 0 : -1} onFocus={() => setActive({ r: -1, c: i + 1 })}
+              onContextMenu={(e) => { if (def.filter) { e.preventDefault(); setFilterCol({ col, x: e.clientX, y: e.clientY }); } }}
+              className="relative flex shrink-0 items-center gap-1 px-2 py-2" style={{ width: widths[i] }}>
+              {def.sort ? (
+                <button className="min-w-0 truncate text-left hover:underline" title={`Sort by ${def.label}`}
+                  onClick={() => onLayout({ ...layout, sort: nextSort(layout.sort, col) })}>
+                  {def.label}{sorted === 'asc' ? ' ▲' : sorted === 'desc' ? ' ▼' : ''}
+                </button>
+              ) : <span className="min-w-0 truncate">{def.label}</span>}
+              {def.filter && (
+                <button aria-label={`Filter ${def.label}${filtered ? ' (filtered)' : ''}`} aria-haspopup="dialog"
+                  className={`grid h-6 w-6 shrink-0 place-items-center rounded ${filtered ? 'bg-[var(--accent)] text-[var(--accent-fg)]' : 'hover:bg-[var(--hover)]'}`}
+                  onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setFilterCol({ col, x: r.left, y: r.bottom }); }}>▾</button>
+              )}
+              <span role="separator" aria-orientation="vertical" aria-label={`Resize ${def.label}`} tabIndex={0}
+                aria-valuenow={widths[i]} aria-valuemin={MIN_COLUMN_WIDTH}
+                onKeyDown={(e) => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); e.stopPropagation(); setWidth(col, widths[i] + (e.key === 'ArrowRight' ? 16 : -16)); } }}
+                onPointerDown={(e) => startResize(e, col)}
+                className="absolute right-0 top-0 h-full w-2 cursor-col-resize hover:bg-[var(--accent)]" />
+            </div>
+          );
+        })}
+      </div>
+  ), [active, allLoadedSelected, cols, filters, ids, layout, onLayout, onSelected, setWidth, startResize, widths]);
 
   const activeRowId = active && active.r >= 0 ? ids[active.r] : null;
   const activeCol = active ? colAt(active.c) : null;
@@ -203,45 +249,11 @@ export default function IdeasTable(p: Props) {
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto" onScroll={() => { setFilterCol((f) => (f ? null : f)); measureCols(); }}>
         <div ref={gridRef} role="grid" aria-label="Ideas" aria-rowcount={p.total + 1} aria-colcount={cols.length + 1}
           aria-multiselectable="true" onKeyDown={onKeyDown} style={{ width: totalWidth, minWidth: '100%' }} className="relative text-sm">
-          <div role="row" aria-rowindex={1} className="sticky top-0 z-10 flex border-b border-[var(--border)] bg-[var(--bg)] font-semibold">
-            <div role="columnheader" className="flex w-11 shrink-0 items-center justify-center" data-cell="-1:0" tabIndex={!active || (active.r === -1 && active.c === 0) ? 0 : -1}
-              onFocus={() => setActive({ r: -1, c: 0 })}>
-              <input type="checkbox" aria-label="Select all loaded ideas" className="h-4 w-4" checked={allLoadedSelected}
-                onChange={() => p.onSelected(allLoadedSelected ? new Set() : new Set(ids))} />
-            </div>
-            {cols.map((col, i) => {
-              const def = COLUMN_BY_ID[col];
-              const sorted = layout.sort?.column === col ? layout.sort.dir : null;
-              const filtered = (p.filters[col]?.length ?? 0) > 0;
-              return (
-                <div key={col} role="columnheader" aria-sort={sorted === 'asc' ? 'ascending' : sorted === 'desc' ? 'descending' : 'none'}
-                  data-cell={`-1:${i + 1}`} tabIndex={active?.r === -1 && active.c === i + 1 ? 0 : -1} onFocus={() => setActive({ r: -1, c: i + 1 })}
-                  onContextMenu={(e) => { if (def.filter) { e.preventDefault(); setFilterCol({ col, x: e.clientX, y: e.clientY }); } }}
-                  className="relative flex shrink-0 items-center gap-1 px-2 py-2" style={{ width: widths[i] }}>
-                  {def.sort ? (
-                    <button className="min-w-0 truncate text-left hover:underline" title={`Sort by ${def.label}`}
-                      onClick={() => p.onLayout({ ...layout, sort: nextSort(layout.sort, col) })}>
-                      {def.label}{sorted === 'asc' ? ' ▲' : sorted === 'desc' ? ' ▼' : ''}
-                    </button>
-                  ) : <span className="min-w-0 truncate">{def.label}</span>}
-                  {def.filter && (
-                    <button aria-label={`Filter ${def.label}${filtered ? ' (filtered)' : ''}`} aria-haspopup="dialog"
-                      className={`grid h-6 w-6 shrink-0 place-items-center rounded ${filtered ? 'bg-[var(--accent)] text-[var(--accent-fg)]' : 'hover:bg-[var(--hover)]'}`}
-                      onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setFilterCol({ col, x: r.left, y: r.bottom }); }}>▾</button>
-                  )}
-                  <span role="separator" aria-orientation="vertical" aria-label={`Resize ${def.label}`} tabIndex={0}
-                    aria-valuenow={widths[i]} aria-valuemin={MIN_COLUMN_WIDTH}
-                    onKeyDown={(e) => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); e.stopPropagation(); setWidth(col, widths[i] + (e.key === 'ArrowRight' ? 16 : -16)); } }}
-                    onPointerDown={(e) => startResize(e, col)}
-                    className="absolute right-0 top-0 h-full w-2 cursor-col-resize hover:bg-[var(--accent)]" />
-                </div>
-              );
-            })}
-          </div>
+          {header}
           <div style={{ height: v.getTotalSize(), position: 'relative' }}>
             {!p.list.isLoading && !ids.length && <p className="p-4 text-[var(--muted)]">No ideas match this view.</p>}
-            {items.map((it) => (
-              <Row key={it.index % ROW_SLOTS} id={ids[it.index]} index={it.index} top={it.start} cols={cols} widths={widths} offsets={offsets}
+            {slotted.map((it) => (
+              <Row key={it.index % slots} id={ids[it.index]} index={it.index} top={it.start} cols={cols} widths={widths} offsets={offsets}
                 firstCol={colRange[0]} lastCol={colRange[1]}
                 lookups={lookups} view={p.view} selected={p.selected.has(ids[it.index])} open={p.openId === ids[it.index]}
                 activeCol={active?.r === it.index ? active.c : -1} onToggle={onRowToggle} onOpen={onRowOpen}
@@ -252,7 +264,7 @@ export default function IdeasTable(p: Props) {
         </div>
       </div>
       {editing && activeRowId && activeCol && lookups && (
-        <CellEditor rowId={activeRowId} col={activeCol} lookups={lookups} anchor={gridRef.current?.querySelector<HTMLElement>(`[data-cell="${active!.r}:${active!.c}"]`) ?? null}
+        <CellEditor rowId={activeRowId} col={activeCol} lookups={lookups} anchor={gridRef.current?.querySelector<HTMLElement>(cellSelector(active!.r, active!.c)) ?? null}
           onCommit={(value) => commit(activeRowId, activeCol, value)} onCancel={() => { setEditing(false); requestAnimationFrame(focusActive); }}
           onMessage={(t) => setMessage({ text: t })} />
       )}
@@ -264,7 +276,13 @@ export default function IdeasTable(p: Props) {
   );
 }
 
-/** One row, memoised by id and its cached version (PERF-11). */
+/**
+ * Cell lookup for focus and the editor anchor. Rows carry their index (`data-row`) and cells their column
+ * (`data-col`), so a recycled row changes one attribute rather than one per cell (PT-04).
+ */
+const cellSelector = (r: number, c: number) => `[data-row="${r}"] [data-col="${c}"]`;
+
+/** One row, memoised by id and its cached version (PERF-11); focus anywhere in it activates that cell. */
 const Row = memo(function Row({ id, index, top, cols, widths, offsets, firstCol, lastCol, lookups, view, selected, open, activeCol, onToggle, onOpen, onActivate }: {
   id: string; index: number; top: number; cols: string[]; widths: number[]; offsets: number[]; firstCol: number; lastCol: number; lookups?: Lookups; view: View; selected: boolean; open: boolean;
   activeCol: number; onToggle: (id: string) => void; onOpen: (id: string) => void; onActivate: (r: number, c: number) => void;
@@ -272,16 +290,15 @@ const Row = memo(function Row({ id, index, top, cols, widths, offsets, firstCol,
   const row = useRow(id);
   if (!row) return null;
   return (
-    <div role="row" aria-rowindex={index + 2} aria-selected={selected}
+    <div role="row" aria-rowindex={index + 2} aria-selected={selected} data-row={index} onFocus={(e) => onActivate(index, Number((e.target as HTMLElement).closest('[data-col]')?.getAttribute('data-col') ?? 0))}
       className={`absolute left-0 w-full border-b border-[var(--border)] ${open ? 'bg-[var(--hover)]' : selected ? 'bg-[var(--panel)]' : ''}`}
       style={{ top, height: ROW_HEIGHT, contain: 'strict' }}>{/* fixed-size row: layout and paint stay inside it */}
-      <div role="gridcell" aria-colindex={1} data-cell={`${index}:0`} tabIndex={activeCol === 0 ? 0 : -1} onFocus={() => onActivate(index, 0)}
+      <div role="gridcell" aria-colindex={1} data-col={0} tabIndex={activeCol === 0 ? 0 : -1}
         className="absolute inset-y-0 left-0 flex w-11 items-center justify-center">
         <input type="checkbox" tabIndex={-1} className="h-4 w-4" aria-label={`Select #${row.number} ${row.title}`} checked={selected} onChange={() => onToggle(id)} />
       </div>
       {cols.map((col, i) => ((i >= firstCol && i <= lastCol) || activeCol === i + 1) && (
-        <div key={col} role="gridcell" aria-colindex={i + 2} data-cell={`${index}:${i + 1}`} tabIndex={activeCol === i + 1 ? 0 : -1}
-          onFocus={() => onActivate(index, i + 1)}
+        <div key={col} role="gridcell" aria-colindex={i + 2} data-col={i + 1} tabIndex={activeCol === i + 1 ? 0 : -1}
           onClick={col === 'title' ? () => onOpen(id) : undefined}
           className={`absolute inset-y-0 flex items-center overflow-hidden px-2 ${col === 'title' ? 'cursor-pointer' : ''}`} style={{ left: offsets[i], width: widths[i] }}>
           <Cell row={row} col={col} lookups={lookups} view={view} />
