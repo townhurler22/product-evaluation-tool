@@ -38,6 +38,7 @@ export default function Canvas({ pins, cursors, onPin, onPointer, onViewport, in
   const rf = useReactFlow<FlowNode>();
   const cache = useRef(new FlowNodeCache());
   const edgeCache = useRef(new FlowEdgeCache());
+  const lastBuilt = useRef(new Map<string, FlowNode>());
   const far = useStore(farZoom);
   const drag = useRef<{ session: DragSession; anchor: string; x0: number; y0: number; carries: boolean } | null>(null);
   const [nodes, setNodes] = useState<FlowNode[]>([]);
@@ -51,15 +52,25 @@ export default function Canvas({ pins, cursors, onPin, onPointer, onViewport, in
     const view = store.view;
     const hidden = hiddenByCollapse(view.nodes, childrenOf(view.nodes));
     const built = cache.current.build(view.nodes, hidden, readOnly, (n) => nodeLabel(n, statusLabel));
+    // React Flow keeps its own copies of our node objects (measured size, selection, drag position) through
+    // onNodesChange. A node whose record did not change keeps React Flow's copy; a changed one carries its measured
+    // size and selection over. Handing back the cache's original objects made React Flow treat every node as new:
+    // all 2,000 were re-adopted, lost their measurements and were measured again on every edit (PT-10 to PT-12).
+    const last = lastBuilt.current;
+    const moving = drag.current?.session.start;
     setNodes((prev) => {
-      const selected = new Set(prev.filter((n) => n.selected).map((n) => n.id));
-      const moving = drag.current ? new Map(prev.filter((n) => drag.current!.session.start.has(n.id)).map((n) => [n.id, n.position])) : null;
-      if (!selected.size && !moving?.size) return built;
-      return built.map((n) => {
-        const pos = moving?.get(n.id);
-        return selected.has(n.id) || pos ? { ...n, selected: selected.has(n.id), ...(pos ? { position: pos } : {}) } : n;
+      const prevById = new Map(prev.map((n) => [n.id, n]));
+      let same = prev.length === built.length;
+      const out = built.map((n, i) => {
+        const p = prevById.get(n.id);
+        if (!p) { same = false; return n; }
+        if (last.get(n.id) === n) { if (prev[i] !== p) same = false; return p; }
+        same = false;
+        return { ...n, measured: p.measured, selected: p.selected, ...(moving?.has(n.id) ? { position: p.position } : {}) };
       });
+      return same ? prev : out;
     });
+    lastBuilt.current = new Map(built.map((n) => [n.id, n]));
     setEdges(edgeCache.current.build(view.edges, view.nodes, hidden)); // same array when no edge changed
   }, [revision, readOnly, store, statusLabel]);
 
