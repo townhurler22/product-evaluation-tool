@@ -233,3 +233,34 @@ New dependencies (dev only): `@playwright/test` 1.65 (Microsoft, actively mainta
 Operations: `pnpm db:migrate` (`0008_hardening`) before deploying P6, then re-run `pnpm supabase:setup` (adds the
 `pet-alerts` cron). Set `RESEND_API_KEY` for alert email. Set the repository variable `PERF_BASE_URL` if the nightly
 should target another URL.
+
+### Client performance (PT-04, PT-10 to PT-12), 2 Dec 2026
+
+Measured with `pnpm perf:browser` against a **local production build** (`pnpm build:pglite`, then `pnpm start:pglite`:
+`next build` / `next start` on the in-memory PGlite database, every variable set explicitly so nothing from
+`.env.local` is inlined into the client bundle; `getDb` accepts `pglite:memory` in production only with
+`PET_LOCAL_PGLITE=1` and outside Vercel). Laptop on battery, so absolute numbers are noisy.
+
+| Check | Root cause | Fix |
+|---|---|---|
+| PT-04 ideas table scroll | `money()` / `shortDate()` built a new `Intl` formatter per cell (most of the scroll time). Rows re-rendered every scroll frame (inline callbacks broke `memo`); new rows were mounted and old ones removed; all ~20 columns rendered although about 10 are in view; the header re-rendered every frame | Formatters built once. Stable row callbacks (ref to latest props). Rows keyed and ordered by `index % window size`, so the row scrolling in reuses the DOM of the row scrolling out. Horizontal windowing: only columns in view plus one each side, as absolutely positioned cells (the active cell always renders, for focus). `contain: strict` rows; memoised header; one focus handler per row with `data-row` / `data-col` |
+| PT-10 open a 2,000-card board | All 2,000 cards rendered with 8 live React Flow handles each (16,000 store subscribers), all 2,000 connectors and the minimap, then re-rendered when the fit landed; every card was then measured with 8 handle reads | Far-zoom level of detail (below 0.3 zoom, and while a fit-to-board is queued): no handle elements, connectors drawn by one svg layer (`FarEdges.tsx`), no minimap. Boards above 300 cards are positioned from stored sizes first and handed to React Flow in frame-sized slices (first slice about 150 cards), so cards show early and no task runs long |
+| PT-11 drag 30 cards | Per move: React Flow store fan-out to 2,000 node, 2,000 edge and 2,000 minimap subscribers; layer assignment over thousands of paint chunks (each handle and card content); text selection running over the board | At far zoom: connectors and minimap as above, card contents and shadows not painted (`visibility`, so sizes and anchor points are unchanged). Node components compare only `id` and `selected` (React Flow passes positions every frame). Stable React Flow handler props; no per-frame node array copy unless cards are carried; `user-select: none` on the canvas |
+| PT-12 typing in a card field | Every edit: a new fields `Map` re-rendered all 2,000 cards; rebuilding the canvas array from cached objects dropped React Flow's measurements, so all cards were re-adopted and re-measured; all 2,000 connector objects rebuilt; the Parent picker rebuilt 2,000 options; every card's selectors ran; the "Saving…" banner resized the canvas each save. The script's locator was correct: typing took about 3.4 s per key, so it timed out | Fields map replaced only on field ops; React Flow's node copies kept for unchanged cards; incremental edge mapping; Parent options memoised by an id/title signature; per-node store channel (`subscribeNode`) for card selectors; banners overlay the canvas. Node components re-rendering per keystroke: **1** (the edited card), plus 1 when the save is acknowledged, counted on the production build through the React DevTools commit hook (not yet automated in the script) |
+
+Results, local production build (before → after). The 1x checks pass together on most runs but have little margin
+on this machine: frames are counted in 16.7 ms steps, so one missed frame in 20 reads as a 33.3 ms p95.
+
+| Check | CPU 1x before | CPU 1x after | CPU 4x after |
+|---|---|---|---|
+| PT-04 p95 frame / longest task | 66.7 ms / 85 ms | 16.8 ms / 0 ms (about 1 run in 3 shows 33.3 ms) | 300 ms / 434 ms |
+| PT-10 first cards on screen / long tasks | 4,766 ms / 4 | 880 to 954 ms / 0 to 1 (all 2,000 cards about 1,650 ms); the first run after a server start 1,420 to 1,590 ms | 3,381 ms / 13 |
+| PT-11 p95 frame | 400 ms | 16.7 to 16.8 ms | 433 ms |
+| PT-12 INP | 3,464 ms | 80 ms | 952 ms |
+
+**Still over budget at 4x** (the spec condition): every check. PT-04 scrolls about 16 new rows per frame; even
+recycled, that is about 15 ms of script, layout and paint per frame at 1x, so 4x needs a non-DOM (canvas) grid.
+PT-10 to PT-12 are bounded by React Flow keeping one store subscriber and one DOM node per mounted card: with the
+whole board in view at far zoom that is 2,000 of each, and a further step would be drawing far-zoom cards in one
+canvas layer instead of React Flow nodes. Behaviour changes, all below 0.3 zoom only: card text is not drawn (it
+is under 4 px there), connectors cannot be clicked or started (zoom in to edit them), and the minimap is hidden.
