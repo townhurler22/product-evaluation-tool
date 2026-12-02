@@ -43,7 +43,7 @@ const HANDLE_KINDS = new Set(['design-card', 'product-card']);
  * Flow would not draw their connectors to cards on screen. They get handle bounds derived from their size, where
  * React Flow's handle styles put them (side mid-points); a card is measured exactly once it mounts again.
  */
-function deriveHandleBounds(nodeLookup: ReactFlowState['nodeLookup']) {
+export function deriveHandleBounds(nodeLookup: ReactFlowState['nodeLookup']) {
   for (const n of nodeLookup.values()) {
     const hb = n.internals.handleBounds;
     if (!hb || hb.source?.length || !HANDLE_KINDS.has(n.type ?? '') || !n.measured.width || !n.measured.height) continue;

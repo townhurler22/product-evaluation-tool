@@ -2,7 +2,7 @@
 // The board canvas (JB-201 to JB-205, JB-701, NFR-04) on React Flow (@xyflow/react).
 // Drag positions live in React Flow's own state; the store sees one batch on drag stop (PERF-22, D-16).
 import {
-  Background, ConnectionMode, Controls, MiniMap, ReactFlow, ViewportPortal, applyNodeChanges, getViewportForBounds, useReactFlow, useStore,
+  Background, ConnectionMode, Controls, MiniMap, ReactFlow, ViewportPortal, applyNodeChanges, getViewportForBounds, useReactFlow, useStore, useStoreApi,
   type Connection, type Edge, type NodeChange, type OnNodeDrag, type OnMove, type ReactFlowState,
 } from '@xyflow/react';
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
@@ -12,7 +12,7 @@ import { useBoard, useReadOnly, useStoreSelect, useUi } from '../context';
 import { CANVAS_PROPS, FlowEdgeCache, FlowNodeCache, hiddenByCollapse, type FlowNode } from '../flow';
 import type { Cursor } from '../live';
 import FarEdges from './FarEdges';
-import { FAR_ZOOM, FarZoomContext, NODE_TYPES } from './nodes';
+import { deriveHandleBounds, FAR_ZOOM, FarZoomContext, NODE_TYPES } from './nodes';
 
 // Far until a queued fit-to-board has run: a large board opens fitted far out, and starting near would mount every
 // card with live handles, every connector and the minimap only to replace them all once the fit lands (PT-10).
@@ -61,6 +61,10 @@ export default function Canvas({ pins, cursors, onPin, onPointer, onViewport, in
   const [limit, setLimit] = useState<number | null>(() => (progressiveStart ? 0 : null));
   const progressive = limit !== null;
   const far = storeFar || (progressive && limit === 0);
+  const rfApi = useStoreApi<FlowNode>();
+  // Leaving far zoom: cards measured without handles get handle bounds from their size before React Flow's
+  // connectors render in this same pass (otherwise they are skipped until the cards are measured again).
+  useMemo(() => { if (!far) deriveHandleBounds(rfApi.getState().nodeLookup); }, [far, rfApi]);
   const drag = useRef<{ session: DragSession; anchor: string; x0: number; y0: number; carries: boolean } | null>(null);
   const [nodes, setNodes] = useState<FlowNode[]>([]);
   const [edges, setEdges] = useState<Edge[]>([]);
