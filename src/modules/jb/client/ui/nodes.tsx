@@ -5,7 +5,7 @@ import { Handle, Position, useStoreApi, type NodeProps, type ReactFlowState } fr
 import { createContext, memo, useContext, useLayoutEffect, type ReactNode } from 'react';
 import { designCollapsed, readDesignCard, readProductCard, readSection, readStats, readText } from '../../kinds';
 import { computeStats, freshness, insideSection, readThresholds, STATUS_FIELD_ID } from '../../derive';
-import { useBoard, useNodeRec, useReadOnly, useStoreSelect, useUi } from '../context';
+import { useBoard, useNodeRec, useNodeSelect, useStoreSelect, useUi } from '../context';
 import { childrenOf, descendants } from '../actions';
 import { handleId, type FlowNode } from '../flow';
 import { DemandOnCard } from './DemandCard';
@@ -99,7 +99,7 @@ function useCommon(id: string) {
   const dimmed = useUi((s) => s.dimmed.has(id));
   const highlighted = useUi((s) => s.highlighted === id);
   const comments = useUi((s) => s.commentCounts.get(id) ?? 0);
-  const readOnly = useReadOnly();
+  const readOnly = useNodeSelect(id, (s) => s.readOnly);
   return { dimmed, highlighted, comments, readOnly };
 }
 
@@ -114,8 +114,8 @@ function Frame({ id, children, dimmed, highlighted, selected, className = '', co
   );
 }
 
-function StatusPill({ optionId }: { optionId: string }) {
-  const opt = useStoreSelect((s) => s.view.fields.get(STATUS_FIELD_ID)?.options.find((o) => o.id === optionId));
+function StatusPill({ id, optionId }: { id: string; optionId: string }) {
+  const opt = useNodeSelect(id, (s) => s.view.fields.get(STATUS_FIELD_ID)?.options.find((o) => o.id === optionId));
   if (!opt) return null;
   return <span className="jb-pill" style={{ borderColor: colourOf(opt.colour), color: colourOf(opt.colour) }}>{opt.label}</span>;
 }
@@ -123,12 +123,11 @@ function StatusPill({ optionId }: { optionId: string }) {
 const DesignCardNode = memo(function DesignCardNode({ id, selected }: NodeProps<FlowNode>) {
   const rec = useNodeRec(id);
   const { dimmed, highlighted, comments, readOnly } = useCommon(id);
-  const settings = useStoreSelect((s) => s.view.settings);
-  const shownFields = useStoreSelect((s) => s.view.fields);
-  const childCount = useStoreSelect((s) => {
-    const n = s.view.nodes.get(id);
-    return n && designCollapsed(n.data) ? descendants(id, childrenOf(s.view.nodes)).length : 0;
-  });
+  const settings = useNodeSelect(id, (s) => s.view.settings);
+  const shownFields = useNodeSelect(id, (s) => s.view.fields);
+  // The hidden sub-item count depends on other cards, so a collapsed card listens to every change; others to their own.
+  const collapsed = rec ? designCollapsed(rec.data) : false;
+  const childCount = useNodeSelect(id, (s) => (collapsed ? descendants(id, childrenOf(s.view.nodes)).length : 0), collapsed);
   if (!rec) return null;
   const d = readDesignCard(rec.data);
   const fresh = freshness(d, new Date(), readThresholds(settings));
@@ -138,7 +137,7 @@ const DesignCardNode = memo(function DesignCardNode({ id, selected }: NodeProps<
       <Handles id={id} show={!readOnly} />
       <div className="jb-card-title">{d.title}</div>
       <div className="jb-card-meta">
-        <StatusPill optionId={String(d.fieldValues[STATUS_FIELD_ID] ?? '')} />
+        <StatusPill id={id} optionId={String(d.fieldValues[STATUS_FIELD_ID] ?? '')} />
         {d.area && <span>{d.area}</span>}
         {d.versionTag && <span>{d.versionTag}</span>}
         {d.owner ? <span>{d.owner}</span> : <span className="jb-warn">No owner</span>}

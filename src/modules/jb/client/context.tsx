@@ -1,7 +1,7 @@
 'use client';
 // React context holds constants only (PERF-21, D-14): the store instances and the mode. Everything that
 // changes is read through selectors on the stores, so a change re-renders only what selected it (D-15).
-import { createContext, useContext, useSyncExternalStore } from 'react';
+import { createContext, useCallback, useContext, useSyncExternalStore } from 'react';
 import type { BoardStore } from './store';
 import type { UiStore, UiState } from './ui-store';
 import type { DemandStore } from './demand';
@@ -40,6 +40,16 @@ export function useUi<T>(sel: (s: UiState) => T): T {
   return useSyncExternalStore(ui.subscribe, () => sel(ui.state), () => sel(ui.state));
 }
 
+/**
+ * Selects for one node through the store's per-node channel (D-14, PERF-B14): re-runs only when this node changed
+ * or on a board-wide change. `global` subscribes to every change instead, for selections that depend on other nodes.
+ */
+export function useNodeSelect<T>(id: string, sel: (s: BoardStore) => T, global = false): T {
+  const { store } = useBoard();
+  const subscribe = useCallback((l: () => void) => (global ? store.subscribe(l) : store.subscribeNode(id, l)), [store, id, global]);
+  return useSyncExternalStore(subscribe, () => sel(store), () => sel(store));
+}
+
 /** Per-node selector (D-14): stable reference unless this node changed. */
-export const useNodeRec = (id: string) => useStoreSelect((s) => s.view.nodes.get(id));
+export const useNodeRec = (id: string) => useNodeSelect(id, (s) => s.view.nodes.get(id));
 export const useReadOnly = () => useStoreSelect((s) => s.readOnly);

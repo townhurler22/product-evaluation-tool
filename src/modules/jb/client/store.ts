@@ -47,7 +47,34 @@ export class BoardStore {
 
   // ── subscription ──
   subscribe = (l: Listener) => { this.listeners.add(l); return () => { this.listeners.delete(l); }; };
-  private notify() { this.revision++; for (const l of this.listeners) l(); }
+  /**
+   * Per-node channel (PERF-21, PERF-B14): notified when that node changed, and on every change that can affect all
+   * nodes (load, board settings, fields, read-only). Card components subscribe here, so an edit to one card runs
+   * that card's selectors only, not the selectors of all 2,000 cards (PT-12).
+   */
+  subscribeNode = (id: string, l: Listener) => {
+    let set = this.nodeListeners.get(id);
+    if (!set) { set = new Set(); this.nodeListeners.set(id, set); }
+    set.add(l);
+    return () => { set.delete(l); if (!set.size) this.nodeListeners.delete(id); };
+  };
+  private nodeListeners = new Map<string, Set<Listener>>();
+  /** `touched`: node ids changed; omitted means anything may have changed. */
+  private notify(touched?: Iterable<string>) {
+    this.revision++;
+    for (const l of this.listeners) l();
+    if (touched) { for (const id of touched) this.nodeListeners.get(id)?.forEach((l) => l()); }
+    else for (const set of this.nodeListeners.values()) set.forEach((l) => l());
+  }
+  /** Node ids touched by ops, or undefined when a board or field op may affect every node. */
+  private touchedBy(ops: Op[]): string[] | undefined {
+    const ids: string[] = [];
+    for (const o of ops) {
+      if (o.type === 'board' || o.type === 'field') return undefined;
+      if (o.type === 'node') ids.push(o.id);
+    }
+    return ids;
+  }
 
   // ── loading ──
   load(c: ContentIn) {
@@ -97,7 +124,7 @@ export class BoardStore {
     this.view = this.nextView(applied);
     for (const op of applied) this.pending = foldInto(this.pending, op);
     if (opts.history !== false) this.record(applied, inverses, opts.key ?? null);
-    this.notify();
+    this.notify(this.touchedBy(applied));
     this.onLocalEdit?.();
     return true;
   }
@@ -147,7 +174,7 @@ export class BoardStore {
     this.view = this.nextView(done);
     for (const op of done) this.pending = foldInto(this.pending, op);
     this.redoStack.push({ key: null, at: Date.now(), ops: done, inverses, startTick: this.remoteTick });
-    this.notify(); this.onLocalEdit?.();
+    this.notify(this.touchedBy(done)); this.onLocalEdit?.();
     return 'done';
   }
 
@@ -160,7 +187,7 @@ export class BoardStore {
     this.view = this.nextView(done);
     for (const op of done) this.pending = foldInto(this.pending, op);
     this.undoStack.push({ key: null, at: Date.now(), ops: done, inverses, startTick: this.remoteTick });
-    this.notify(); this.onLocalEdit?.();
+    this.notify(this.touchedBy(done)); this.onLocalEdit?.();
     return 'done';
   }
 
@@ -221,7 +248,8 @@ export class BoardStore {
     // fields map, so a new one on every edit re-rendered every card (PERF-B14, PT-12).
     const fieldTouched = [...touched].some((k) => k.startsWith('field:'));
     this.view = { ...v, fields: fieldTouched ? new Map(v.fields) : v.fields };
-    this.notify();
+    const all = fieldTouched || touched.has('board');
+    this.notify(all ? undefined : [...touched].filter((k) => k.startsWith('node:')).map((k) => k.slice(5)));
   }
 
   /** After a 409 or 422: replace the inflight ops (rebased or dropped) and recompute what they touched. */
